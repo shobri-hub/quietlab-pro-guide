@@ -169,7 +169,7 @@ function pose() {
   const u = cur.in; rig.position.set(0, u < 1 ? -14 * (1 - clamp((u - .74) / .26, 0, 1)) * (cur.teeth > 0 ? 1 : 0) : 0, 70 * (1 - clamp(u / .74, 0, 1)) - (cur.teeth > .01 ? cur.upSl : 0));
   P.lo.visible = P.up.visible = cur.loOff < 34; rig.scale.y = 1 - (1 - THIN_Y) * cur.thin * clamp((cur.loOff - 34) / 20, 0, 1) * clamp(1 - cur.fold / 12, 0, 1);   // the card part draws the frame 0.01 in thinner than the card
   card.visible = cur.card > .01; floor.position.y = -20 - mix(Math.min(cur.loOff, 34), mix(-4, -17, cur.card), cur.thin); floor.visible = cur.teeth < .02 && cur.el > 5; card.position.set(32 + 110 * (1 - cur.card), .126, -4.4); rig.position.x = -33 * cur.card;
-  mouth.visible = cur.teeth > .01; mouth.scale.setScalar(Math.max(.01, cur.teeth)); const q = airPose(); jaw.rotation.x = (cur.jaw + q.deg) * Math.PI / 180; jaw.position.z = -40 + cur.jawZ + q.fwd;
+  mouth.visible = cur.teeth > .01; mouth.scale.setScalar(Math.max(.01, cur.teeth)); const q = airPose(); jaw.rotation.x = (cur.jaw + q.deg) * Math.PI / 180; jaw.position.z = -40 + cur.jawZ + q.fwd + q.back;
   vis.value = q.vis; rig.visible = q.vis > .01; if (q.on) { rig.position.z += q.z; rig.position.y += q.y; } headPose(q);
 }
 /* camera: the model sits in the middle of the part of the stage that the text leaves free */
@@ -208,24 +208,27 @@ function anchor(w) {
 }
 const solve1 = (f, x, h, dx, dy) => { const a = scr(f(x)), b = scr(f(x + h)), tx = (b.x - a.x) / h, ty = (b.y - a.y) / h, l = tx * tx + ty * ty; return l < 1e-6 ? 0 : (dx * tx + dy * ty) / l; };
 function canGrab(part) {
-  if (done && !free && step !== 1 && step !== 3) return null; if (busy) return null;
+  if (done && !free && step !== 1 && step !== 3 && step !== 5) return null; if (busy) return null;
   if (step === 1) return part === 'lo' || part === 'up' ? part : null;
   if (step === 3) return part === 'up' || part === 'upf' || part && done && shut ? 'fold' : null;   // closed: any part opens it again
+  if (step === 5) return air.going && air.open === 1 && (part === 'lo' || part === 'jaw') ? 'slide' : null;
   if (step === 4) return sub === 0 ? (part && part !== 'jaw' && part !== 'gumtop' ? 'in' : null) : (part === 'jaw' ? 'jaw' : null);
   return null;
 }
-/* the camera is free in every step: one finger beside the parts turns it, two fingers turn and zoom from anywhere, the wheel zooms */
+/* the camera is free in every step: one finger beside the parts turns it, two fingers apart or together zoom, two fingers side by side move it, the wheel zooms */
 const touches = new Map(); let pinch = null;
 function turn(dx, dy) { orbit.used = true; orbit.az -= dx * .35; orbit.el = clamp(orbit.el + dy * .3, -86 - cur.el, 86 - cur.el); }
 function zoom(k, x, y) {                              // the point under the fingers stays where it is
-  const z = clamp(orbit.z * k, .6, 4), r = z / orbit.z, cx = box.x + box.w / 2, cy = box.y + box.h / 2, mx = Math.abs(z - 1) * box.w * .6, my = Math.abs(z - 1) * box.h * .6; orbit.used = true; orbit.z = z;
+  const z = clamp(orbit.z * k, .6, 4), r = z / orbit.z, cx = box.x + box.w / 2, cy = box.y + box.h / 2, free = orbit.moved ? .45 : 0, mx = (free + Math.abs(z - 1) * .6) * box.w, my = (free + Math.abs(z - 1) * .6) * box.h; orbit.used = true; orbit.z = z;
   orbit.x = clamp(orbit.x * r + (1 - r) * (x - cx), -mx, mx); orbit.y = clamp(orbit.y * r + (1 - r) * (y - cy), -my, my);
 }
+function shift(dx, dy) { if (Math.hypot(dx, dy) < .01) return; orbit.moved = orbit.used = true; orbit.x += dx; orbit.y += dy; }
 const two = () => { const [a, b] = [...touches.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)) }; };
 const at = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
 cv.addEventListener('wheel', e => {
   if (!ready || (scrollY > 60 && !e.ctrlKey)) return; const dy = e.deltaY * (e.deltaMode ? 33 : 1), z = orbit.z, p = at(e); zoom(Math.exp(-clamp(dy, -160, 160) * (e.ctrlKey ? .01 : .0018)), p.x, p.y); if (orbit.z !== z || e.ctrlKey) { e.preventDefault(); idle = 0; }   // fully zoomed out: the page scrolls on
 }, { passive: false });
+stage.addEventListener('pointerdown', () => idle = 0, true);
 stage.addEventListener('gesturestart', e => e.preventDefault());
 cv.addEventListener('pointerdown', e => {
   if (!ready || e.button) return; audio(); idle = 0; try { cv.setPointerCapture(e.pointerId); } catch {}
@@ -238,10 +241,11 @@ cv.addEventListener('pointerdown', e => {
 });
 cv.addEventListener('pointermove', e => {
   if (touches.has(e.pointerId)) touches.set(e.pointerId, at(e));
-  if (pinch) { if (touches.size === 2) { const n = two(); idle = 0; turn(n.x - pinch.x, n.y - pinch.y); zoom(n.d / pinch.d, n.x, n.y); pinch = n; } return; }
+  if (pinch) { if (touches.size === 2) { const n = two(); idle = 0; shift(n.x - pinch.x, n.y - pinch.y); zoom(n.d / pinch.d, n.x, n.y); pinch = n; } return; }
   if (!drag) { if (e.pointerType === 'mouse' && ready && step && (e.timeStamp - (pointer.t || 0)) > 70) { pointer.t = e.timeStamp; cv.classList.toggle('can', !!canGrab(pick(e).part)); } return; }
   if (e.pointerId !== drag.id) return; const { x, y } = at(e), dx = x - drag.x, dy = y - drag.y, k = drag.k; drag.x = x; drag.y = y; idle = 0;
   if (!k) { turn(dx, dy); return; }
+  if (k === 'slide') { const f = z => new THREE.Vector3(HW, 0, z); drag.sl = clamp((drag.sl ?? click.lo * CLICK) + clamp(solve1(f, 10, 2, dx, dy), -4, 4), -2 * CLICK, 2 * CLICK); slideIn('lo', clamp(Math.round(drag.sl / CLICK), -2, 2)); return; }
   if (k === 'lo' || k === 'up') moveTray(k, dx, dy);
   else if (k === 'fold') { const f = a => { const b = Math.max(.3, a) * Math.PI / 180, r = HINGE / b, p = drag.base; return rig.localToWorld(new THREE.Vector3(p.x, r * (1 - Math.cos(b)) + p.y * Math.cos(b) - p.z * Math.sin(b), -r * Math.sin(b) + p.y * Math.sin(b) + p.z * Math.cos(b))); };
     const arc = solve1(f, cur.fold, 1, dx, dy), line = solve1(f, 0, 180, dx, dy);   // along its curve, or straight across to the other tray
@@ -263,14 +267,14 @@ function moveTray(k, dx, dy) {
   if (d.raw < 3.2 && d.max > 7) { endDrag(); seat(k, n); } d.max = Math.max(d.max || 0, d.raw);
 }
 function endDrag() { drag = null; cv.classList.remove('has'); }
-function lift(e) {                                    // one of two fingers lifted: the other one goes on turning
+function lift(e) {                                    // one of two fingers lifted: the other one turns the model
   touches.delete(e.pointerId); if (!pinch) return false; if (touches.size === 1) { const [[id, p]] = touches; pinch = null; drag = { k: null, x: p.x, y: p.y, x0: 1e4, y0: 1e4, id }; } else pinch = touches.size === 2 ? two() : touches.size ? pinch : null; return true;
 }
 cv.addEventListener('pointerup', e => {
   if (lift(e)) return; const d = drag; if (!d || e.pointerId !== d.id) return; endDrag(); if (Math.hypot(d.x - d.x0, d.y - d.y0) < 6) { if (d.k) tap(d.k); return; } release(d);
 });
 function release(d) {
-  if (d.k === 'fold' && to.fold > 150) { if (!done) foldDone(); else if (d.shut && to.fold < 174) { set({ fold: 0 }); if (shut) hinge(false); } else { set({ fold: 180 }); if (!shut) hinge(true); } roomy(); } /* a small pull is enough to open it */ if (d.k === 'in' && to.in > .38) inDone(); if (d.k === 'jaw' && to.jaw < 16) biteDone();
+  if (d.k === 'fold' && (to.fold > 150 || d.shut)) { if (!done) foldDone(); else if (d.shut && to.fold < 174) { set({ fold: 0 }); if (shut) hinge(false); } else { set({ fold: 180 }); if (!shut) hinge(true); } roomy(); } /* from closed, any pull opens it fully */ if (d.k === 'in' && to.in > .38) inDone(); if (d.k === 'jaw' && to.jaw < 16) biteDone();
   if (d.k === 'lo' || d.k === 'up') { if (on[d.k]) set({ [d.k + 'Off']: 0 }); else if (cur[d.k + 'Off'] < 11) seat(d.k, near(d.k)); }
 }
 cv.addEventListener('pointercancel', e => { if (lift(e)) return; const d = drag; endDrag(); if (d && (d.k === 'lo' || d.k === 'up') && on[d.k]) set({ [d.k + 'Off']: 0 }); });
@@ -299,7 +303,7 @@ const TXT = {
   4: ['Upper Teeth First', 'Slide it toward the <b>teeth</b>. It settles on the upper teeth first.', 'Your lower jaw now rests slightly forward, held there gently.'],
   bite: ['Now Close Gently', 'Lift the <b>lower jaw</b> into the lower tray.'],
   6: ['Feel How Thin It Is', 'This is the <b>blue frame</b> on its own. Turn it with your finger and look at it from the side.', 'The blue frame is <b>thinner than a credit card</b>, so there is very little between your teeth.'],
-  5: ['Now Hear The Difference', 'Without it, the tongue falls back, narrows the airway and vibrates. That is the snore. Turn the model to look around, then choose <b>With QuietLab Pro</b>.', 'Your lower jaw is held gently forward and the tongue stays out of the way. Every one of the 25 settings does this.']
+  5: ['Now Hear The Difference', 'Asleep, the jaw relaxes and the mouth falls slightly open. The tongue falls back, narrows the airway and vibrates. That is the snore. Now choose <b>With QuietLab Pro</b>.', 'Your lower jaw is held gently forward, so the airway stays open. <b>Move the trays</b> and your jaw follows. It stays open in all 25 settings.']
 };
 function say(t, x) { $('title').textContent = t; $('text').innerHTML = x; requestAnimationFrame(layout); }
 const VIEW = {
@@ -332,12 +336,12 @@ function build() {
   if (step === 1) tools.innerHTML = stops('up', 'Upper tray') + stops('lo', 'Lower tray') + `<div class="ends"><span>Front</span><span>Middle</span><span>Back</span></div>`;
   if (step === 6) tools.innerHTML = `<div class="row"><button class="key" type="button" data-c="1">Compare with credit card</button></div><div class="row" id="views" hidden><button class="key" type="button" data-v="side">Side by side</button><button class="key" type="button" data-v="edge">Zoom in</button></div>`;
   if (step === 6) { helpB.hidden = true; nextB.hidden = false; nextB.disabled = false; nextB.textContent = afterThin(); }
-  if (step === 5) tools.innerHTML = `<div class="state" id="st"><i></i><span></span></div><div class="row"><button class="key" type="button" data-w="0">Without it</button><button class="key" type="button" data-w="1">With QuietLab Pro</button></div>`;
+  if (step === 5) tools.innerHTML = `<div class="state" id="st"><i></i><span></span></div><div class="row"><button class="key" type="button" data-w="0">Without it</button><button class="key" type="button" data-w="1">With QuietLab Pro</button></div><div id="fit" hidden>${stops('up', 'Upper tray')}${stops('lo', 'Lower tray')}<div class="ends"><span>Front</span><span>Middle</span><span>Back</span></div></div>`;
   if (step === 7) tools.innerHTML = [['fold', 'Fold', 0, 180, OPEN], ['apart', 'Take apart', 0, 100, 0], ['sq', 'Squeeze', 0, 100, 0]].map(([i, l, a, b, v]) => `<label class="slide" for="r-${i}">${l}<input type="range" id="r-${i}" min="${a}" max="${b}" value="${v}"></label>`).join('') + `<div class="row"><button class="key" type="button" data-thin="1">See only the thin blue frame</button></div>`;
 }
 tools.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || busy) return; idle = 0; audio();
-  if (b.id === 'hinge') swing(); else if (b.dataset.thin) { from = 7; go(6); } else if (b.dataset.v) lookAt(b.dataset.v); else if (b.dataset.c) compare(!cardOn); else if (b.dataset.w) breathe(b.dataset.w === '1'); else if (b.dataset.t) { const n = +b.dataset.n; if (n !== click[b.dataset.t] || !on[b.dataset.t]) move(b.dataset.t, n); }
+  if (b.id === 'hinge') swing(); else if (b.dataset.thin) { from = 7; go(6); } else if (b.dataset.v) lookAt(b.dataset.v); else if (b.dataset.c) compare(!cardOn); else if (b.dataset.w) breathe(b.dataset.w === '1'); else if (b.dataset.t) { const n = +b.dataset.n; if (step === 5) slideIn(b.dataset.t, n); else if (n !== click[b.dataset.t] || !on[b.dataset.t]) move(b.dataset.t, n); }
 });
 tools.addEventListener('keydown', e => { const b = e.target.closest('[data-t]'), d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!b || !d) return; e.preventDefault(); const all = [...b.parentNode.children], t = all[clamp(all.indexOf(b) + d, 0, 4)]; t.focus(); t.click(); });
 tools.addEventListener('input', e => {
@@ -353,11 +357,12 @@ const air = { p: 0, going: false, open: 0, seat: 0, level: 0 }, head = new THREE
 head.visible = false; scene.add(head);
 const ease = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
 /* where the jaw, the tongue and QuietLab Pro are. 0 = seated on QuietLab Pro with the jaw held forward. */
-const now5 = { deg: 0, fwd: 0, sl: 0, vis: 1, z: 0, y: 0, on: false };
+const now5 = { back: 0, hold: 0, deg: 0, fwd: 0, sl: 0, vis: 1, z: 0, y: 0, on: false };
 function airPose() {
-  const h = cur.head, p = air.p, o = air.open; now5.on = step === 5; if (step !== 5) { now5.deg *= h > .02 ? .9 : 0; now5.fwd *= h > .02 ? .9 : 0; now5.sl *= .9; now5.vis = 1; now5.z = now5.y = 0; return now5; }
-  const gap = 13 * ease(0, .45, p) * (1 - ease(0, .4, o)), k = calm ? 1 : .16; const g = { deg: gap - 2.6 * (1 - ease(0, .3, p)) * (1 - o), fwd: -5 * (1 - ease(.15, .75, o)), sl: -10 * (1 - ease(.3, 1, o)) + gap * .5 };
-  for (const n in g) now5[n] += (g[n] - now5[n]) * k; now5.vis = ease(.12, .6, p); now5.z = 40 * (1 - ease(.1, 1, p)); now5.y = -4.5 * ease(0, .4, p) * (1 - ease(0, .4, o)); return now5;
+  const h = cur.head, p = air.p, o = air.open; now5.on = step === 5; if (step !== 5) { now5.deg *= h > .02 ? .9 : 0; now5.fwd *= h > .02 ? .9 : 0; now5.sl *= .9; now5.back = 0; now5.hold *= .9; now5.vis = 1; now5.z = now5.y = 0; return now5; }
+  const gap = 13 * ease(0, .45, p) * (1 - ease(0, .4, o)), k = calm ? 1 : .16; const e = ease(.15, .75, o); const g = { deg: gap + (3.4 + .5 * air.level) * (1 - ease(0, .45, p)) * (1 - o), fwd: -5 * (1 - e), sl: -7.6 * (1 - ease(.3, 1, o)) + gap * .5 };   // asleep: the jaw hangs relaxed, the mouth a little open
+  for (const n in g) now5[n] += (g[n] - now5[n]) * k; now5.back = -cur.jawZ * (1 - e); now5.hold = -cur.jawZ * e;   // the setting moves the jaw and its teeth, the tongue stays where it is
+  now5.vis = ease(.12, .6, p); now5.z = 40 * (1 - ease(.1, 1, p)); now5.y = -4.5 * ease(0, .4, p) * (1 - ease(0, .4, o)); return now5;
 }
 const GLSL = `
 uniform vec2 uJ; uniform float uSl, uTr, uRed, uGrow, uT; varying vec3 vR, vQ;
@@ -373,19 +378,20 @@ function flesh(kind) {
     Object.assign(s.uniforms, U);
     s.vertexShader = GLSL + (kind === 'head' ? 'attribute float aW, aS; varying float vS;\n' : '\n') + s.vertexShader.replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n { float w = ${kind === 'head' ? 'aW' : '1.'}, a = uJ.x * w; objectNormal.yz = mat2(cos(a), sin(a), -sin(a), cos(a)) * objectNormal.yz; }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n vR = position; ` + (kind === 'head' ? `vS = aS; transformed = jawMove(position, aW);
-        { float u = smoothstep(17., 3., distance(position.yz, vec2(8., -39.))) * step(position.x, 8.); transformed.z += u * (uTr * sin(uT * 150.) * 1.5 - uSl * -.12); }`
-        : `{ float b = smoothstep(4., -26., position.z); transformed.z += uSl * mix(.8, 1., b) + uTr * b * sin(uT * 150. + position.y * .22) * 1.25; transformed.y += uTr * b * sin(uT * 131.) * .45; transformed = jawMove(transformed, 1.); }`) + ` vQ = transformed;`);
+        { float u = smoothstep(17., 3., distance(position.yz, vec2(8., -39.))) * step(position.x, 8.); transformed.z += u * (uTr * sin(uT * 150.) * 1.5 - uSl * -.12);
+          float m = smoothstep(8., 21., length(position.yz - vec2(-26., 2.))) * smoothstep(25., 8., position.z) * smoothstep(-38., -26., position.y) * smoothstep(8., 2., position.y) * smoothstep(-40., -33., position.z) * smoothstep(-21., -14., position.x); transformed.z += uSl * m; }   // the muscle under the tongue goes back with it`
+        : `{ float b = smoothstep(4., -26., position.z); transformed.z += uSl + uTr * b * sin(uT * 95. + position.y * .3) * 1.35; transformed.y += uTr * b * sin(uT * 95. + position.z * .3) * .8; transformed = jawMove(transformed, 1.); }`) + ` vQ = transformed;`);
     s.fragmentShader = GLSL + NOISE + (kind === 'head' ? 'varying float vS;\n' : '\n') + s.fragmentShader
       .replace('#include <map_fragment>', `#include <map_fragment>\n float fd = fade(); if (fd > .995) discard; wet = 1.; float cut = 0.; vec3 cc; float g1 = n3(vR * .35), g2 = n3(vR * 1.7);
       ` + (kind === 'head' ? `cut = smoothstep(-.32, -.12, vR.x); vec2 cuv = vec2((vR.z + 118.) / 180., (vR.y + 100.) / 212.);
         vec3 wall = mix(vec3(.66, .17, .17), vec3(.80, .31, .28), g1 * .6 + g2 * .4) * mix(1., .55, smoothstep(2., 32., -vR.x));
         vec3 sk = mix(vec3(.82, .55, .42), vec3(.85, .59, .46), g1 * .6 + g2 * .2); float lp = smoothstep(9., 4., abs(vR.y - 7.)) * smoothstep(36., 41., vR.z) * smoothstep(25., 20., -vR.x); sk = mix(sk, vec3(.70, .30, .27), lp * .7);
         cc = mix(wall, sk, smoothstep(.35, .65, vS)); wet = mix(1., .12, smoothstep(.35, .65, vS)); cc = mix(cc, texture2D(uCut, cuv).rgb, cut); wet = mix(wet, .6, cut);`
-      : `float pap = n3(vR * vec3(2.6)); cc = mix(vec3(.66, .19, .20), vec3(.80, .33, .32), .35 * g1 + .3 * g2 + .35 * pap); cc = mix(cc, vec3(.60, .15, .16), smoothstep(-8., -30., vR.y)); cc = mix(cc, vec3(.86, .46, .42), smoothstep(6., 13., vR.y) * .35);`) + `
+      : `float pap = n3(vR * 4.5); cc = mix(vec3(.78, .30, .31), vec3(.84, .38, .37), .6 * g1 + .4 * pap); cc = mix(cc, vec3(.70, .22, .24), smoothstep(-6., -30., vR.y) * .7); cc = mix(cc, vec3(.62, .17, .19), exp(-vR.x * vR.x * .9) * smoothstep(2., 8., vR.y) * .45);`) + `
       diffuseColor.rgb = cc;`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(.62, .36, wet);')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n ` + (kind === 'head' ? `if (cut > .01) { vec3 tn = texture2D(uCutN, cuv).xyz * 2. - 1.; normal = normalize(mix(normal, normalize(mat3(viewMatrix) * vec3(tn.z, tn.y * 1.5, tn.x * 1.5)), cut)); }`
-        : `{ vec3 e = vec3(.25, 0., 0.); float c0 = n3(vR * 1.9); vec3 gd = vec3(n3((vR + e.xyy) * 1.9) - c0, n3((vR + e.yxy) * 1.9) - c0, n3((vR + e.yyx) * 1.9) - c0); normal = normalize(normal - mat3(viewMatrix) * gd * .55); }`))
+        : `{ vec3 e = vec3(.25, 0., 0.); float c0 = n3(vR * 3.4); vec3 gd = vec3(n3((vR + e.xyy) * 3.4) - c0, n3((vR + e.yxy) * 3.4) - c0, n3((vR + e.yyx) * 3.4) - c0); normal = normalize(normal - mat3(viewMatrix) * gd * .07); }`))
       .replace('#include <clearcoat_normal_fragment_begin>', '#include <clearcoat_normal_fragment_begin>\n #ifdef USE_CLEARCOAT\n clearcoatNormal = normal;\n #endif')
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n material.clearcoat *= wet;')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n totalEmissiveRadiance += vec3(.95, .03, .02) * uRed * wet * smoothstep(21., 1., distance(vQ.yz, vec2(-13., -39.)));`)
@@ -411,18 +417,21 @@ function buildHead(b64) {
 { const L = new THREE.TextureLoader(), tx = (f, c) => { const t = L.load(f); t.anisotropy = 8; if (c) t.colorSpace = THREE.SRGBColorSpace; return t; }; U.uCut.value = tx('head-cut.webp', 1); U.uCutN.value = tx('head-normal.webp'); }
 import('./head.js').then(m => buildHead(m.default)).catch(() => {});
 function headPose(q) {
-  head.visible = cur.head > .03 && !!tongue; if (!head.visible) return; U.uJ.value.set((cur.jaw + q.deg) * Math.PI / 180, cur.jawZ + q.fwd); U.uSl.value = q.sl; U.uGrow.value = cur.head * 215; renderer.getDrawingBufferSize(U.uRes.value);
+  head.visible = cur.head > .03 && !!tongue; if (!head.visible) return; U.uJ.value.set((cur.jaw + q.deg) * Math.PI / 180, cur.jawZ + q.fwd + q.back); U.uSl.value = q.sl + q.hold; U.uGrow.value = cur.head * 215; renderer.getDrawingBufferSize(U.uRes.value);
 }
 function airFlow(t, dt) {
   const wide = step === 5, c = key.shadow.camera; if (wide !== (c.top > 80)) { const s = wide ? 105 : 75; Object.assign(c, { left: -s, right: s, top: s, bottom: -s }); c.updateProjectionMatrix(); }
   if (!wide && cur.head < .03) return; const n = 1 - ease(.3, 1, air.open), l = air.open > .3 ? 0 : snoring(t); air.level += (l - air.level) * Math.min(1, dt * 14);
   U.uT.value = calm ? 0 : t % 600; U.uTr.value = calm ? 0 : n * clamp(air.level * 1.3 - .1, 0, 1); U.uNar.value = n; U.uRed.value = n * (.2 + .5 * air.level);
 }
-function breathe(on) { air.going = on; if (!on) { air.seat = 0; } airState(); }
+function breathe(on) { air.going = on; if (on) set({ jawZ: rel() * CLICK }); airState(); }
+/* a new setting while it is worn: the upper tray stays on the upper teeth, so it is the lower jaw with its teeth that moves */
+function slideIn(k, n) { if (n === click[k]) return; click[k] = n; tick(); set({ [k + 'Sl']: n * CLICK, jawZ: rel() * CLICK }); refresh(); }
 function airState() {
   const s = $('st'); if (!s) return; const v = air.open >= 1 ? 2 : air.open > 0 ? 1 : 0;
   s.className = 'state ' + ['', 'mid', 'open'][v]; s.lastElementChild.textContent = air.going ? ['Narrowed airway, snoring', 'The jaw comes forward', 'Normal airway, quiet'][v] : 'Narrowed airway, snoring';
   if (!air.going) s.className = 'state '; for (const b of tools.querySelectorAll('[data-w]')) b.setAttribute('aria-pressed', (b.dataset.w === '1') === air.going);
+  const worn = air.going && v === 2, x = TXT[5][worn ? 2 : 1]; if ($('fit').hidden === worn) { $('fit').hidden = !worn; refresh(); } if ($('text').innerHTML !== x) { $('text').innerHTML = x; } requestAnimationFrame(layout);
 }
 function airStep(dt) {
   const was = air.open;
@@ -466,14 +475,35 @@ const TAG = { card: 'Credit card', up: 'Upper clear tray', lo: 'Lower clear tray
 $('tags').innerHTML = Object.keys(TAG).map(k => `<span data-k="${k}">${TAG[k]}</span>`).join(''); const tagEl = [...$('tags').children]; let shown = null, shownAt = 0, note = '';
 function name(p, extra = '') { shown = p === 'upf' ? 'frame' : p; shownAt = performance.now(); note = extra; for (const e of tagEl) { const k = e.dataset.k, t = step === 6 && THIN[k] || TAG[k] + (k === shown && note ? ': ' + note : ''); if (e.textContent !== t) e.textContent = t; } }
 function labels(now) {
-  const all = step === 1 && !done && idle > .8; tagEl.forEach(e => { const k = e.dataset.k, a = anchor(k), v = a && (step === 6 || step < 3) && step > 0 && (all || step === 6 || (shown === k && now - shownAt < 2600)) && !mouth.visible; e.style.opacity = v ? 1 : 0; if (v) { const s = scr(a), w = e.offsetWidth; e.style.transform = `translate(${clamp(s.x - w / 2, box.x + 4, W - w - 8)}px,${clamp(s.y + (k === 'up' || step === 6 && k === 'frame' && !(cardOn && to.fov > 10) ? -52 : 26), 6, box.y + box.h - 30)}px)`; } });
+  const all = step === 1 && !done && idle > .8 && idle < GUIDE; tagEl.forEach(e => { const k = e.dataset.k, a = anchor(k), v = a && (step === 6 || step < 3) && step > 0 && (all || step === 6 || (shown === k && now - shownAt < 2600)) && !mouth.visible; e.style.opacity = v ? 1 : 0; if (v) { const s = scr(a), w = e.offsetWidth; e.style.transform = `translate(${clamp(s.x - w / 2, box.x + 4, W - w - 8)}px,${clamp(s.y + (k === 'up' || step === 6 && k === 'frame' && !(cardOn && to.fov > 10) ? -52 : 26), 6, box.y + box.h - 30)}px)`; } });
 }
-function ghost(t) {
-  const g = $('ghost'); let a, b; if (!drag && !done && !busy && idle > 1.6 && ready) {
-    if (step === 1) { const k = on.lo ? 'up' : 'lo'; if (!on[k]) { const q = new THREE.Vector3(0, -5, k === 'lo' ? D - 5 : -D + 5); a = shellPoint(k, cur[k + 'Off'], cur[k + 'Sl'], q); b = shellPoint(k, 0, 0, q); } }
-    if (step === 3) { a = anchor('up'); b = anchor('lo').add(new THREE.Vector3(0, 16, 0)); } if (step === 4) { if (!sub) { a = rig.localToWorld(new THREE.Vector3(8, 0, D)); b = new THREE.Vector3(8, -6, D); } else { a = anchor('jaw'); b = a.clone().add(new THREE.Vector3(0, 26, 0)); } }
-  }
-  if (!a) { g.style.opacity = 0; return; } const u = (t % 2.2) / 2.2, e = clamp((u - .15) / .6, 0, 1), k = e * e * (3 - 2 * e), p = a.isVector3 ? scr(a) : a, q = b.isVector3 ? scr(b) : b; g.style.opacity = u < .1 ? u * 10 : u > .82 ? Math.max(0, (1 - u) / .18) : 1; g.style.transform = `translate(${mix(p.x, q.x, k)}px,${mix(p.y, q.y, k)}px) scale(${u < .15 ? 1.35 - u * 2.300 : 1})`;
+/* nothing touched for 4 seconds: an arrow shows which part to move and where to, or the button to press lights up; gone at the first touch */
+const GUIDE = 4, at3 = (x, y, z) => new THREE.Vector3(x, y, z), line = (a, b) => [0, .25, .5, .75, 1].map(k => a.clone().lerp(b, k));
+const swingAt = a => { const b = Math.max(.3, a) * Math.PI / 180, r = HINGE / b, y = -4, z = -D + 2; return rig.localToWorld(at3(0, r * (1 - Math.cos(b)) + y * Math.cos(b) - z * Math.sin(b), -r * Math.sin(b) + y * Math.sin(b) + z * Math.cos(b))); };
+const swept = (a, b) => Array.from({ length: 17 }, (_, i) => swingAt(mix(a, b, i / 16)));
+function guide() {
+  if (step === 1 && !done) { const k = on.lo ? 'up' : 'lo', q = at3(0, -5, k === 'lo' ? D - 5 : -D + 5); return { p: [1, .75, .5, .25, 0].map(u => shellPoint(k, cur[k + 'Off'] * u, cur[k + 'Sl'] * u, q)), say: 'Drag it in' }; }
+  if (step === 3) return done && shut ? { p: swept(180, 40), say: 'Pull to open' } : { p: swept(cur.fold, 172), say: 'Swing it closed' };
+  if (step === 4 && !done) { if (!sub) return { p: line(rig.localToWorld(at3(8, 0, D)), at3(8, -6, D)), say: 'Push it onto the teeth' }; const a = anchor('jaw'); return { p: line(a, a.clone().add(at3(0, 26, 0))), say: 'Lift the lower jaw' }; }
+  if (step === 5) { if (!air.going) return { b: tools.querySelector('[data-w="1"]') }; if (air.open < 1) return null; const f = z => P.lo.localToWorld(at3(28, -13, z)); return { p: line(f(-4), f(32)), both: true, say: 'Slide the lower jaw' }; }
+  if (step === 6 && !cardOn) return { b: tools.querySelector('[data-c]') };
+  return step === 7 ? null : { b: nextB };
+}
+let lit = null;
+function ghost() {
+  const box5 = $('guide'), show = ready && !drag && !pinch && !busy && idle > GUIDE, g = show ? guide() : null, b = g && g.b && !g.b.hidden ? g.b : null;
+  if (lit !== b) { lit?.classList.remove('nudge'); lit = b; lit?.classList.add('nudge'); }
+  let p = g?.p?.map(scr); const L = [0];
+  if (p && g.both) { const a = p[0], c = p[p.length - 1], n = Math.hypot(c.x - a.x, c.y - a.y) || 1, k = Math.max(1, 96 / n), mx = (a.x + c.x) / 2, my = (a.y + c.y) / 2; p = p.map(q => ({ x: mx + (q.x - mx) * k, y: my + (q.y - my) * k })); }   // small screens: long enough to read
+  if (p) for (let i = 1; i < p.length; i++) L.push(L[i - 1] + Math.hypot(p[i].x - p[i - 1].x, p[i].y - p[i - 1].y));
+  const all = L[L.length - 1], ok = p && all > 26 && p.some(q => q.x > box.x && q.x < W && q.y > 0 && q.y < box.y + box.h); box5.style.opacity = ok ? clamp((idle - GUIDE) * 3, 0, 1) : 0; if (!ok) return;
+  const on5 = d => { let i = 1; while (i < L.length - 1 && L[i] < d) i++; const k = (d - L[i - 1]) / (L[i] - L[i - 1] || 1); return { x: mix(p[i - 1].x, p[i].x, k), y: mix(p[i - 1].y, p[i].y, k) }; };
+  const head = (a, c) => { const n = Math.hypot(c.x - a.x, c.y - a.y) || 1, x = (c.x - a.x) / n, y = (c.y - a.y) / n; return `M${c.x - x * 14 - y * 10},${c.y - y * 14 + x * 10}L${c.x},${c.y}L${c.x - x * 14 + y * 10},${c.y - y * 14 - x * 10}`; };
+  const d = 'M' + p.map(q => q.x.toFixed(1) + ',' + q.y.toFixed(1)).join('L') + head(on5(Math.max(0, all - 16)), p[p.length - 1]) + (g.both ? head(on5(Math.min(all, 16)), p[0]) : ''); for (const e of box5.querySelectorAll('path')) e.setAttribute('d', d);
+  const u = calm ? 0 : ((idle - GUIDE) % 2.2) / 2.2, e = clamp((u - .12) / .62, 0, 1), k = g.both ? .5 - .5 * Math.cos(u * 6.283) : e * e * (3 - 2 * e), f = on5(k * all), dot = $('ghost');
+  dot.style.opacity = g.both ? 1 : u > .84 ? Math.max(0, (1 - u) / .16) : 1; dot.style.transform = `translate(${f.x}px,${f.y}px) scale(${!g.both && u < .12 ? 1.3 - u * 2.5 : 1})`;
+  const s = $('guide-say'); if (s.textContent !== g.say) s.textContent = g.say; const w = s.offsetWidth, x0 = Math.min(...p.map(q => q.x)), x1 = Math.max(...p.map(q => q.x)), y0 = Math.min(...p.map(q => q.y)), y1 = Math.max(...p.map(q => q.y)), wide = x1 - x0 > y1 - y0;
+  s.style.transform = `translate(${clamp(wide ? (x0 + x1 - w) / 2 : x1 + 30 + w < W - 8 ? x1 + 30 : x0 - 30 - w, box.x + 4, W - w - 8)}px,${clamp(wide ? y1 + 30 : (y0 + y1) / 2 - 17, 6, box.y + box.h - 38)}px)`;
 }
 
 /* ------------------------------------------------ loop */
@@ -485,7 +515,7 @@ function frame(ms) {
   for (const k in cur) { const s = speed[k] || (k.endsWith('Off') ? 13 : k.endsWith('Sl') ? 24 : k === 'fold' || k === 'jaw' ? 9 : 5.5); cur[k] += (to[k] - cur[k]) * (calm ? 1 : 1 - Math.exp(-s * dt)); }
   if ((step === 0 || step === 7) && !drag && !calm && !pinch && idle > (step || orbit.used ? 2 : 0)) orbit.az += dt * 9;
   if (step === 5) airStep(dt); airFlow(t, dt); pose();
-  scene.updateMatrixWorld(); camera(); labels(ms); ghost(t); renderer.render(scene, cam);
+  scene.updateMatrixWorld(); camera(); labels(ms); ghost(); renderer.render(scene, cam);
 }
 
 /* ------------------------------------------------ start */
@@ -503,4 +533,4 @@ import('./model.js').then(m => {
   }, () => { nextB.textContent = 'The 3D model could not load'; });
 }).catch(() => { nextB.textContent = 'The 3D model could not load'; });
 new ResizeObserver(layout).observe(stage); document.fonts?.ready.then(layout); layout(); requestAnimationFrame(frame);
-window.__qlp = { SFX, go, cur, to, click, on, get step() { return step; }, get done() { return done; }, P, scr, anchor, shellPoint, THREE, orbit: () => orbit, air, head };
+window.__qlp = { SFX, go, cur, to, click, on, get step() { return step; }, get done() { return done; }, P, scr, anchor, shellPoint, THREE, orbit: () => orbit, air, head, U };
