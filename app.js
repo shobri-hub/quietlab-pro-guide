@@ -13,7 +13,7 @@ const OPEN = 122;                                     // fold angle while buildi
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), mix = (a, b, t) => a + (b - a) * t;
 
 /* ------------------------------------------------ state */
-const cur = { fold: OPEN, loOff: 0, loSl: 0, upOff: 0, upSl: 0, sq: 0, in: 1, jaw: 0, jawZ: 0, teeth: 0, card: 0, thin: 0, fov: 26, az: 48, el: 14, R: 40, cx: 0, cy: 6, cz: 12 };
+const cur = { fold: OPEN, loOff: 0, loSl: 0, upOff: 0, upSl: 0, sq: 0, in: 1, jaw: 0, jawZ: 0, teeth: 0, card: 0, thin: 0, fov: 26, head: 0, az: 48, el: 14, R: 40, cx: 0, cy: 6, cz: 12 };
 const to = { ...cur }, speed = {};
 const click = { lo: 0, up: 0 }, on = { lo: true, up: true };
 let step = 0, sub = 0, done = false, ready = false, free = false, orbit = { az: 0, el: 0 }, idle = 0, busy = false;
@@ -31,22 +31,36 @@ function audio() {
     const s = ac.createBufferSource(), g = ac.createGain(); s.buffer = buf; s.loop = true; g.gain.value = 0; s.connect(g).connect(master); s.start(); loops[n] = g; if (n === 'snore') { const d = buf.getChannelData(0), w = buf.sampleRate / 40 | 0, e = []; for (let i = 0; i + w <= d.length; i += w) { let a = 0; for (let k = i; k < i + w; k++) a += d[k] * d[k]; e.push(Math.sqrt(a / w)); } const m = Math.max(...e); snore = { e: e.map(v => v / m), t0: ac.currentTime, dur: buf.duration }; }
   }).catch(() => {});
 }
-function tone(f, t, vol, type = 'triangle', at = 0) {
-  if (!ac) return; const o = ac.createOscillator(), g = ac.createGain(), n = ac.currentTime + at;
-  o.type = type; o.frequency.setValueAtTime(f, n); o.frequency.exponentialRampToValueAtTime(f * .5, n + t);
-  g.gain.setValueAtTime(vol, n); g.gain.exponentialRampToValueAtTime(.0001, n + t); o.connect(g).connect(master); o.start(n); o.stop(n + t + .02);
+/* Interface sounds, made in code: soft, warm and short, like closing a well-made case. Everything stays between about 100 and 2500 Hz,
+   the range that people over 40 hear best, with a small room around it and nothing sharp. */
+const rooms = new WeakMap();
+function room(c, out) {
+  if (rooms.has(c)) return rooms.get(c);
+  const n = c.sampleRate * .9 | 0, b = c.createBuffer(2, n, c.sampleRate); for (let h = 0; h < 2; h++) { const d = b.getChannelData(h); let y = 0; for (let i = 0; i < n; i++) { y += .22 * ((Math.random() * 2 - 1) - y); d[i] = y * (1 - i / n) ** 4; } }
+  const dry = c.createBiquadFilter(), wet = c.createConvolver(), g = c.createGain(); dry.type = 'lowpass'; dry.frequency.value = 3200; dry.Q.value = .4; wet.buffer = b; g.gain.value = .32; dry.connect(out); dry.connect(wet).connect(g).connect(out); rooms.set(c, dry); return dry;
 }
-function noise(t, vol, freq) {
-  if (!ac) return; const b = ac.createBuffer(1, ac.sampleRate * t, ac.sampleRate), d = b.getChannelData(0);
-  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 3;
-  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = b; f.type = 'bandpass'; f.frequency.value = freq; g.gain.value = vol;
-  s.connect(f).connect(g).connect(master); s.start();
+function ping(c, out, at, f0, f1, vol, attack, len) {
+  const o = c.createOscillator(), g = c.createGain(), t = c.currentTime + at; o.frequency.setValueAtTime(f0, t); if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + len * .6);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + attack); g.gain.exponentialRampToValueAtTime(.0001, t + len); o.connect(g).connect(room(c, out)); o.start(t); o.stop(t + len + .02);
 }
+function felt(c, out, at, freq, vol, len) {
+  const n = c.sampleRate * len | 0, b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.min(1, i / (n * .08)) * (1 - i / n) ** 3;
+  const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = b; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = .9; g.gain.value = vol; s.connect(f).connect(g).connect(room(c, out)); s.start(c.currentTime + at);
+}
+const bell = (c, o, at, f, v, len) => { ping(c, o, at, f, f, v, .014, len); ping(c, o, at, f * 2, f * 2, v * .22, .01, len * .55); ping(c, o, at, f * 3, f * 3, v * .06, .008, len * .3); };
+const SFX = {
+  snap(c, o) { ping(c, o, 0, 210, 118, .42, .003, .13); ping(c, o, .004, 560, 470, .1, .002, .07); felt(c, o, 0, 1500, .5, .03); },
+  pop(c, o) { ping(c, o, 0, 165, 235, .24, .008, .12); felt(c, o, 0, 900, .3, .06); },
+  tick(c, o) { ping(c, o, 0, 620, 540, .055, .002, .04); felt(c, o, 0, 1300, .16, .018); },
+  win(c, o) { bell(c, o, .2, 392, .13, 1.3); bell(c, o, .33, 587.33, .1, 1.6); },
+  end(c, o) { bell(c, o, .1, 293.66, .1, 1.8); bell(c, o, .24, 392, .1, 1.8); bell(c, o, .38, 493.88, .09, 2); bell(c, o, .52, 587.33, .09, 2.4); }
+};
+const play = k => { if (ac && soundOn) SFX[k](ac, master); };
 const buzz = ms => { try { navigator.vibrate?.(ms); } catch {} };
-const snap = () => { noise(.05, .9, 2600); tone(320, .09, .28); tone(1250, .04, .12, 'square', .012); buzz(18); };
-const pop = () => { noise(.07, .5, 1200); tone(210, .1, .18); buzz(8); };
-const tick = () => { noise(.025, .35, 3400); buzz(5); };
-const win = () => { tone(523, .5, .1, 'sine'); tone(784, .7, .1, 'sine', .09); };
+const snap = () => { play('snap'); buzz(18); };
+const pop = () => { play('pop'); buzz(8); };
+const tick = () => { play('tick'); buzz(5); };
+const win = last => play(last ? 'end' : 'win');
 $('sound').onclick = () => {
   soundOn = !soundOn; audio(); if (master) master.gain.value = soundOn ? 1 : 0;
   $('sound').setAttribute('aria-pressed', soundOn); $('sound').querySelector('span').textContent = soundOn ? 'Sound on' : 'Sound off';
@@ -72,15 +86,15 @@ const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400).rotateX(-Math.PI 
 }
 const bg = document.createElement('canvas'), bgT = new THREE.CanvasTexture(bg); bgT.colorSpace = THREE.SRGBColorSpace; scene.background = bgT;
 
-const sq = { value: 0 };
+const sq = { value: 0 }, vis = { value: 1 };
 /* Both plastics are thin and see-through, as in the product photos. Every wall is blended over what is behind it.
    clear: almost nothing face-on, grey-blue where the wall turns away. blue: light travels 1.6 mm face-on (pale) but far along the edge (deep azure). */
 const plastic = (m, kind) => {
   m.transparent = true; m.customProgramCacheKey = () => 'p' + kind;
   m.onBeforeCompile = s => {
-    s.uniforms.uSq = sq;
+    s.uniforms.uSq = sq; s.uniforms.uVis = vis;
     s.vertexShader = 'uniform float uSq; varying vec3 vN0;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n vN0=objectNormal; transformed.x*=1.-uSq*(1.-clamp(abs(transformed.z)/${D},0.,1.));`);
-    s.fragmentShader = 'varying vec3 vN0;\n' + s.fragmentShader.replace('#include <opaque_fragment>', `
+    s.fragmentShader = 'uniform float uVis; varying vec3 vN0;\n' + s.fragmentShader.replace('#include <opaque_fragment>', `
       float nv = abs(dot(normalize(normal), normalize(vViewPosition))), fr = 1. - nv; vec3 n0 = normalize(vN0);
       vec3 sp = totalSpecular; ` + (kind === 'clear' ? `
       vec3 V = normalize(vViewPosition), rd = refract(-V, normalize(normal) * (dot(normal, V) < 0. ? -1. : 1.), .667);
@@ -89,7 +103,7 @@ const plastic = (m, kind) => {
       float side = ${kind === 'blue' ? '1. - abs(n0.y)' : 'abs(n0.x)'}; side = smoothstep(.25, .95, side);
       float path = mix(1.6 / max(nv, .16), 13., side), dens = 1. - exp(-path * .125); float a = clamp(.16 + .86 * dens, 0., .96);
       vec3 body = mix(vec3(.22, .55, .97), vec3(.0, .20, .84), dens); body *= .86 + .22 * clamp(dot(totalDiffuse, vec3(.333)) * 2.2, 0., 1.); sp *= .5;`) + `
-      float l = clamp(max(sp.r, max(sp.g, sp.b)), 0., 1.), A = a + l - a * l; outgoingLight = (body * a * (1. - l) + sp) / max(A, .001); diffuseColor.a = A;
+      float l = clamp(max(sp.r, max(sp.g, sp.b)), 0., 1.), A = a + l - a * l; outgoingLight = (body * a * (1. - l) + sp) / max(A, .001); diffuseColor.a = A * uVis;
       #include <opaque_fragment>`);
   }; return m;
 };
@@ -155,7 +169,8 @@ function pose() {
   const u = cur.in; rig.position.set(0, u < 1 ? -14 * (1 - clamp((u - .74) / .26, 0, 1)) * (cur.teeth > 0 ? 1 : 0) : 0, 70 * (1 - clamp(u / .74, 0, 1)) - (cur.teeth > .01 ? cur.upSl : 0));
   P.lo.visible = P.up.visible = cur.loOff < 34; rig.scale.y = 1 - (1 - THIN_Y) * cur.thin * clamp((cur.loOff - 34) / 20, 0, 1) * clamp(1 - cur.fold / 12, 0, 1);   // the card part draws the frame 0.01 in thinner than the card
   card.visible = cur.card > .01; floor.position.y = -20 - mix(Math.min(cur.loOff, 34), mix(-4, -17, cur.card), cur.thin); floor.visible = cur.teeth < .02 && cur.el > 5; card.position.set(32 + 110 * (1 - cur.card), .126, -4.4); rig.position.x = -33 * cur.card;
-  mouth.visible = cur.teeth > .01; mouth.scale.setScalar(Math.max(.01, cur.teeth)); jaw.rotation.x = cur.jaw * Math.PI / 180; jaw.position.z = -40 + cur.jawZ;
+  mouth.visible = cur.teeth > .01; mouth.scale.setScalar(Math.max(.01, cur.teeth)); const q = airPose(); jaw.rotation.x = (cur.jaw + q.deg) * Math.PI / 180; jaw.position.z = -40 + cur.jawZ + q.fwd;
+  vis.value = q.vis; rig.visible = q.vis > .01; if (q.on) { rig.position.z += q.z; rig.position.y += q.y; } headPose(q);
 }
 /* camera: the model sits in the middle of the part of the stage that the text leaves free */
 let W = 1, H = 1, box = { x: 0, y: 0, w: 1, h: 1 };
@@ -165,7 +180,6 @@ function layout() {
   renderer.setSize(W, H, false); cam.aspect = W / H;
   const k = .35; bg.width = Math.round(W * k); bg.height = Math.round(H * k); const c = bg.getContext('2d'), x = (box.x + box.w / 2) * k, y = (box.y + box.h / 2) * k, R = Math.max(box.w, box.h) * .75 * k;
   c.fillStyle = '#e6e6e8'; c.fillRect(0, 0, bg.width, bg.height); const g = c.createRadialGradient(x, y, 0, x, y, R); g.addColorStop(0, '#f1f1f2'); g.addColorStop(.6, '#e9e9eb'); g.addColorStop(1, '#e6e6e8'); c.fillStyle = g; c.fillRect(0, 0, bg.width, bg.height); bgT.dispose(); bgT.needsUpdate = true;
-  const a = $('air'), r = Math.min((box.w - (s ? 112 : 0)) / 540, box.h / 600) * (s ? 1 : .94); a.style.cssText = `width:${540 * r}px;height:${600 * r}px;left:${box.x + box.w / 2 - 270 * r}px;top:${box.y + box.h / 2 - 300 * r}px`;
 }
 function camera() {
   cam.fov = cur.fov;
@@ -193,9 +207,9 @@ function anchor(w) {
 }
 const solve1 = (f, x, h, dx, dy) => { const a = scr(f(x)), b = scr(f(x + h)), tx = (b.x - a.x) / h, ty = (b.y - a.y) / h, l = tx * tx + ty * ty; return l < 1e-6 ? 0 : (dx * tx + dy * ty) / l; };
 function canGrab(part) {
-  if (done && !free && step !== 1) return null; if (busy) return null;
+  if (done && !free && step !== 1 && step !== 3) return null; if (busy) return null;
   if (step === 1) return part === 'lo' || part === 'up' ? part : null;
-  if (step === 3) return part === 'up' || part === 'upf' ? 'fold' : null;
+  if (step === 3) return part === 'up' || part === 'upf' || part && done && shut ? 'fold' : null;   // closed: any part opens it again
   if (step === 4) return sub === 0 ? (part && part !== 'jaw' && part !== 'gumtop' ? 'in' : null) : (part === 'jaw' ? 'jaw' : null);
   return null;
 }
@@ -203,7 +217,7 @@ cv.addEventListener('pointerdown', e => {
   if (!ready || step === 0 || e.button) return; audio(); idle = 0; const h = pick(e), k = canGrab(h.part); if (h.part) name(h.part);
   drag = { k, x: h.x, y: h.y, x0: h.x, y0: h.y, id: e.pointerId }; try { cv.setPointerCapture(e.pointerId); } catch {}
   if (k === 'lo' || k === 'up') { const l = P[k].worldToLocal(h.p.clone()); Object.assign(drag, { base: l, off: cur[k + 'Off'], sl: cur[k + 'Sl'], raw: cur[k + 'Off'], n: click[k] }); }
-  if (k === 'fold') drag.base = P.UP.worldToLocal(h.p.clone());
+  if (k === 'fold') { drag.base = P.UP.worldToLocal(h.p.clone()); drag.shut = done && shut; }
   cv.classList.toggle('has', !!k);
 });
 cv.addEventListener('pointermove', e => {
@@ -212,7 +226,7 @@ cv.addEventListener('pointermove', e => {
   if (!k) { orbit.az -= dx * .35; orbit.el = clamp(orbit.el + (e.pointerType === 'touch' ? 0 : dy * .25), -50, 55); return; }
   if (k === 'lo' || k === 'up') moveTray(k, dx, dy);
   else if (k === 'fold') { const f = a => { const b = a * Math.PI / 180, r = HINGE / b, p = drag.base; return rig.localToWorld(new THREE.Vector3(p.x, r * (1 - Math.cos(b)) + p.y * Math.cos(b) - p.z * Math.sin(b), -r * Math.sin(b) + p.y * Math.sin(b) + p.z * Math.cos(b))); };
-    to.fold = clamp(to.fold + clamp(solve1(f, cur.fold, 1, dx, dy), -14, 14), 60, 180); cur.fold = to.fold; if (to.fold > 171) { endDrag(); foldDone(); } }
+    to.fold = clamp(to.fold + clamp(solve1(f, cur.fold, 1, dx, dy), -14, 14), 60, 180); cur.fold = to.fold; if (done) { if (shut !== to.fold > 171) hinge(to.fold > 171); } else if (to.fold > 171) { endDrag(); foldDone(); } }
   else if (k === 'in') { const f = u => new THREE.Vector3(0, -14, 70 * (1 - u / .74) + 30); to.in = clamp(to.in + solve1(f, .3, .05, dx, dy), 0, 1); cur.in = to.in; if (to.in > .6) { endDrag(); inDone(); } }
   else if (k === 'jaw') { to.jaw = clamp(to.jaw + dy * .14, 0, 26); cur.jaw = to.jaw; if (to.jaw < 7) { endDrag(); biteDone(); } }
 });
@@ -232,13 +246,13 @@ function moveTray(k, dx, dy) {
 function endDrag() { drag = null; cv.classList.remove('has'); }
 cv.addEventListener('pointerup', e => {
   const d = drag; if (!d) return; endDrag(); if (e.type === 'pointerup' && Math.hypot(d.x - d.x0, d.y - d.y0) < 6) { if (d.k) tap(d.k); return; }
-  if (d.k === 'fold' && to.fold > 150) foldDone(); if (d.k === 'in' && to.in > .38) inDone(); if (d.k === 'jaw' && to.jaw < 16) biteDone();
+  if (d.k === 'fold' && to.fold > 150) { if (!done) foldDone(); else if (d.shut && to.fold < 174) { set({ fold: OPEN }); if (shut) hinge(false); } else { set({ fold: 180 }); if (!shut) hinge(true); } } /* a small pull is enough to open it */ if (d.k === 'in' && to.in > .38) inDone(); if (d.k === 'jaw' && to.jaw < 16) biteDone();
   if (d.k === 'lo' || d.k === 'up') { if (on[d.k]) set({ [d.k + 'Off']: 0 }); else if (cur[d.k + 'Off'] < 11) seat(d.k, near(d.k)); }
 });
 cv.addEventListener('pointercancel', () => { const d = drag; endDrag(); if (d && (d.k === 'lo' || d.k === 'up') && on[d.k]) set({ [d.k + 'Off']: 0 }); });
 function tap(k) {
   if (k === 'lo' || k === 'up') { if (on[k]) { if (step === 1) { on[k] = false; set({ [k + 'Off']: 14 }); pop(); refresh(); } } else seat(k, near(k)); }
-  else if (k === 'fold') foldDone(); else if (k === 'in') inDone(); else if (k === 'jaw') biteDone();
+  else if (k === 'fold') swing(); else if (k === 'in') inDone(); else if (k === 'jaw') biteDone();
 }
 const near = k => clamp(Math.round(cur[k + 'Sl'] / CLICK), -2, 2);
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -246,28 +260,31 @@ function seat(k, n) { on[k] = true; name(k, word(n)); click[k] = n; set({ [k + '
 async function move(k, n) {                          // the same move by button: off, along, in
   if (busy) return; audio(); busy = true; const t = step; if (on[k]) { on[k] = false; pop(); } set({ [k + 'Off']: 13 }); refresh(); await wait(330); set({ [k + 'Sl']: n * CLICK }); await wait(300); busy = false; if (step === t) seat(k, n);
 }
-function foldDone() { set({ fold: 180 }); setTimeout(snap, 160); finish(); }
+let shut = false;                                     // after the fold step is done the piece still opens and closes, by hand or by button
+function hinge(closed) { shut = closed; if (closed) snap(); else pop(); const b = $('hinge'); if (b) b.textContent = closed ? 'Open it again' : 'Close it'; }
+function foldDone() { set({ fold: 180 }); shut = true; setTimeout(snap, 160); finish(); if (!$('hinge')) tools.innerHTML = '<div class="row"><button class="key" type="button" id="hinge">Open it again</button></div>'; }
+function swing() { if (!done) return foldDone(); set({ fold: shut ? OPEN : 180 }); if (shut) hinge(false); else { shut = true; setTimeout(() => step === 3 && shut && hinge(true), 160); } }
 async function inDone() { if (busy) return; busy = true; speed.in = 6; set({ in: 1 }); await wait(620); snap(); busy = false; if (step !== 4) return; sub = 1; set({ R: 50, cz: 16, cy: -6 }); say(...TXT.bite); refresh(); }
 function biteDone() { set({ jaw: 0, jawZ: rel() * CLICK, R: 40, cz: 14, cy: 2 }); setTimeout(snap, 220); finish(); }
 
 /* ------------------------------------------------ steps */
 const TXT = {
   1: ['Click The Trays In', 'Drag each <b>clear tray</b> onto the <b>blue frame</b>. Its pegs can sit at the front, middle or back of the toothed windows.', 'Both trays slide, and that is how you get 25 settings. They all keep your airway open, so keep the fit that feels best to you.'],
-  3: ['Fold It Closed', 'Swing the <b>upper half</b> over the lower half. The blue frame is the hinge.', 'Folded closed: upper tray on top. This is how it goes into your mouth.'],
+  3: ['Fold It Closed', 'Swing the <b>upper half</b> over the lower half. The blue frame is the hinge.', 'Folded closed: upper tray on top. This is how it goes into your mouth. Open and close it as often as you like.'],
   4: ['Upper Teeth First', 'Slide it toward the <b>teeth</b>. It settles on the upper teeth first.', 'Your lower jaw now rests slightly forward, held there gently.'],
   bite: ['Now Close Gently', 'Lift the <b>lower jaw</b> into the lower tray.'],
   6: ['Feel How Thin It Is', 'This is the <b>blue frame</b> on its own. Turn it with your finger and look at it from the side.', 'The blue frame is <b>thinner than a credit card</b>, so there is very little between your teeth.'],
-  5: ['Now Hear The Difference', 'Without it, the tongue falls back, narrows the airway and vibrates. That is the snore. <b>Slide QuietLab Pro in.</b>', 'Your lower jaw is held gently forward and the tongue stays out of the way. Every one of the 25 settings does this.']
+  5: ['Now Hear The Difference', 'Without it, the tongue falls back, narrows the airway and vibrates. That is the snore. Turn the model to look around, then choose <b>With QuietLab Pro</b>.', 'Your lower jaw is held gently forward and the tongue stays out of the way. Every one of the 25 settings does this.']
 };
 function say(t, x) { $('title').textContent = t; $('text').innerHTML = x; requestAnimationFrame(layout); }
 const VIEW = {
-  0: { az: 42, el: 20, R: 43, cx: 0, cy: 12, cz: 12, fold: OPEN, teeth: 0, in: 1, jaw: 0, sq: 0, loOff: 0, upOff: 0 },
-  1: { az: 50, el: 10, R: 60, cx: 0, cy: 10, cz: 8, fold: OPEN, teeth: 0, in: 1, sq: 0 },
+  0: { head: 0, az: 42, el: 20, R: 43, cx: 0, cy: 12, cz: 12, fold: OPEN, teeth: 0, in: 1, jaw: 0, sq: 0, loOff: 0, upOff: 0 },
+  1: { head: 0, az: 50, el: 10, R: 60, cx: 0, cy: 10, cz: 8, fold: OPEN, teeth: 0, in: 1, sq: 0 },
   3: { az: 60, el: 14, R: 47, cx: 0, cy: 11, cz: 12, teeth: 0, in: 1, sq: 0, loOff: 0, upOff: 0 },
-  4: { az: 50, el: 5, R: 68, cx: 0, cy: -4, cz: 40, fold: 180, teeth: 1, in: 0, jaw: 25, jawZ: 0, sq: 0, loOff: 0, upOff: 0 },
-  6: { az: 62, el: 16, R: 46, cx: 0, cy: 0, cz: -4, fold: 0, teeth: 0, in: 1, jaw: 0, sq: 0, loOff: 60, upOff: 60, thin: 1 },
-  5: { az: 78, el: 2, R: 44, cx: 0, cy: 2, cz: 16, fold: 180, teeth: 1, in: 1, jaw: 0, sq: 0, loOff: 0, upOff: 0 },
-  7: { az: 40, el: 20, R: 44, cx: 0, cy: 12, cz: 12, fold: OPEN, teeth: 0, in: 1, jaw: 0, sq: 0, loOff: 0, upOff: 0 }
+  4: { head: 0, az: 50, el: 5, R: 68, cx: 0, cy: -4, cz: 40, fold: 180, teeth: 1, in: 0, jaw: 25, jawZ: 0, sq: 0, loOff: 0, upOff: 0 },
+  6: { head: 0, az: 62, el: 16, R: 46, cx: 0, cy: 0, cz: -4, fold: 0, teeth: 0, in: 1, jaw: 0, sq: 0, loOff: 60, upOff: 60, thin: 1 },
+  5: { az: 66, el: 7, R: 80, cx: 0, cy: -2, cz: -6, fold: 180, teeth: 1, in: 1, jaw: 0, head: 1, sq: 0, loOff: 0, upOff: 0 },
+  7: { head: 0, az: 40, el: 20, R: 44, cx: 0, cy: 12, cz: 12, fold: OPEN, teeth: 0, in: 1, jaw: 0, sq: 0, loOff: 0, upOff: 0 }
 };
 function go(n) {
   if (n > 2) on.lo = on.up = true;
@@ -295,7 +312,7 @@ function build() {
 }
 tools.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || busy) return; idle = 0; audio();
-  if (b.dataset.thin) { from = 7; go(6); } else if (b.dataset.v) lookAt(b.dataset.v); else if (b.dataset.c) compare(!cardOn); else if (b.dataset.w) breathe(b.dataset.w === '1'); else if (b.dataset.t) { const n = +b.dataset.n; if (n !== click[b.dataset.t] || !on[b.dataset.t]) move(b.dataset.t, n); }
+  if (b.id === 'hinge') swing(); else if (b.dataset.thin) { from = 7; go(6); } else if (b.dataset.v) lookAt(b.dataset.v); else if (b.dataset.c) compare(!cardOn); else if (b.dataset.w) breathe(b.dataset.w === '1'); else if (b.dataset.t) { const n = +b.dataset.n; if (n !== click[b.dataset.t] || !on[b.dataset.t]) move(b.dataset.t, n); }
 });
 tools.addEventListener('keydown', e => { const b = e.target.closest('[data-t]'), d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!b || !d) return; e.preventDefault(); const all = [...b.parentNode.children], t = all[clamp(all.indexOf(b) + d, 0, 4)]; t.focus(); t.click(); });
 tools.addEventListener('input', e => {
@@ -306,37 +323,89 @@ function refresh() {
   for (const b of tools.querySelectorAll('[data-t]')) { const s = +b.dataset.n === click[b.dataset.t]; b.setAttribute('aria-checked', s && on[b.dataset.t]); b.tabIndex = s ? 0 : -1; }
   for (const k of ['up', 'lo']) { const c = $('cap-' + k); if (c) c.textContent = on[k] ? word(click[k]) : 'off the frame'; }
 }
-/* the airway: frames of the approved QuietLab Pro animation. 0-3 the tongue vibrates, 4-31 it goes in, 32-35 seated, 36-54 the airway opens */
-const sheet = new Image(); let sheetOk = false; sheet.onload = () => { sheetOk = true; }; sheet.src = 'airway.webp';
-const ac2 = $('airc').getContext('2d'), air = { p: 0, held: false, going: false, open: 0, seat: 0 };
-function breathe(on) {
-  if (on) { air.going = true; } else { Object.assign(air, { p: 0, held: false, going: false, open: 0, seat: 0 }); }
-  airState();
+/* the airway: half a head, cut down the middle, around the same teeth and the same QuietLab Pro. Head shape after Z-Anatomy (CC BY-SA 4.0). */
+const air = { p: 0, going: false, open: 0, seat: 0, level: 0 }, head = new THREE.Group(), U = { uJ: { value: new THREE.Vector2() }, uSl: { value: 0 }, uTr: { value: 0 }, uRed: { value: 0 }, uGrow: { value: 0 }, uBg: { value: bgT }, uRes: { value: new THREE.Vector2(1, 1) }, uT: { value: 0 }, uNar: { value: 1 }, uCut: { value: null }, uCutN: { value: null } };
+head.visible = false; scene.add(head);
+const ease = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+/* where the jaw, the tongue and QuietLab Pro are. 0 = seated on QuietLab Pro with the jaw held forward. */
+const now5 = { deg: 0, fwd: 0, sl: 0, vis: 1, z: 0, y: 0, on: false };
+function airPose() {
+  const h = cur.head, p = air.p, o = air.open; now5.on = step === 5; if (step !== 5) { now5.deg *= h > .02 ? .9 : 0; now5.fwd *= h > .02 ? .9 : 0; now5.sl *= .9; now5.vis = 1; now5.z = now5.y = 0; return now5; }
+  const gap = 13 * ease(0, .45, p) * (1 - ease(0, .4, o)), k = calm ? 1 : .16; const g = { deg: gap - 2.6 * (1 - ease(0, .3, p)) * (1 - o), fwd: -5 * (1 - ease(.15, .75, o)), sl: -10 * (1 - ease(.3, 1, o)) + gap * .5 };
+  for (const n in g) now5[n] += (g[n] - now5[n]) * k; now5.vis = ease(.12, .6, p); now5.z = 40 * (1 - ease(.1, 1, p)); now5.y = -4.5 * ease(0, .4, p) * (1 - ease(0, .4, o)); return now5;
 }
+const GLSL = `
+uniform vec2 uJ; uniform float uSl, uTr, uRed, uGrow, uT; varying vec3 vR, vQ;
+vec3 jawMove(vec3 p, float w) { float a = uJ.x * w, c = cos(a), s = sin(a); vec2 d = p.yz - vec2(14., -40.); return vec3(p.x, 14. + d.x * c - d.y * s, -40. + d.y * c + d.x * s + uJ.y * w); }`;
+const NOISE = `
+uniform sampler2D uBg, uCut, uCutN; uniform vec2 uRes; float wet;
+float h3(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float n3(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f); return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y), mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }
+float fade() { return max(max(smoothstep(56., 88., vR.y), smoothstep(-62., -90., vR.y)), max(smoothstep(-82., -110., vR.z), smoothstep(uGrow - 26., uGrow, distance(vR, vec3(0., 4., 20.))))); }`;
+function flesh(kind) {
+  const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: .4, clearcoat: .55, clearcoatRoughness: .28, envMapIntensity: .5 }); m.customProgramCacheKey = () => 'f' + kind;
+  m.onBeforeCompile = s => {
+    Object.assign(s.uniforms, U);
+    s.vertexShader = GLSL + (kind === 'head' ? 'attribute float aW, aS; varying float vS;\n' : '\n') + s.vertexShader.replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n { float w = ${kind === 'head' ? 'aW' : '1.'}, a = uJ.x * w; objectNormal.yz = mat2(cos(a), sin(a), -sin(a), cos(a)) * objectNormal.yz; }`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n vR = position; ` + (kind === 'head' ? `vS = aS; transformed = jawMove(position, aW);
+        { float u = smoothstep(17., 3., distance(position.yz, vec2(8., -39.))) * step(position.x, 8.); transformed.z += u * (uTr * sin(uT * 150.) * 1.5 - uSl * -.12); }`
+        : `{ float b = smoothstep(4., -26., position.z); transformed.z += uSl * mix(.8, 1., b) + uTr * b * sin(uT * 150. + position.y * .22) * 1.25; transformed.y += uTr * b * sin(uT * 131.) * .45; transformed = jawMove(transformed, 1.); }`) + ` vQ = transformed;`);
+    s.fragmentShader = GLSL + NOISE + (kind === 'head' ? 'varying float vS;\n' : '\n') + s.fragmentShader
+      .replace('#include <map_fragment>', `#include <map_fragment>\n float fd = fade(); if (fd > .995) discard; wet = 1.; float cut = 0.; vec3 cc; float g1 = n3(vR * .35), g2 = n3(vR * 1.7);
+      ` + (kind === 'head' ? `cut = smoothstep(-.32, -.12, vR.x); vec2 cuv = vec2((vR.z + 118.) / 180., (vR.y + 100.) / 212.);
+        vec3 wall = mix(vec3(.66, .17, .17), vec3(.80, .31, .28), g1 * .6 + g2 * .4) * mix(1., .55, smoothstep(2., 32., -vR.x));
+        vec3 sk = mix(vec3(.82, .55, .42), vec3(.85, .59, .46), g1 * .6 + g2 * .2); float lp = smoothstep(9., 4., abs(vR.y - 7.)) * smoothstep(36., 41., vR.z) * smoothstep(25., 20., -vR.x); sk = mix(sk, vec3(.70, .30, .27), lp * .7);
+        cc = mix(wall, sk, smoothstep(.35, .65, vS)); wet = mix(1., .12, smoothstep(.35, .65, vS)); cc = mix(cc, texture2D(uCut, cuv).rgb, cut); wet = mix(wet, .6, cut);`
+      : `float pap = n3(vR * vec3(2.6)); cc = mix(vec3(.66, .19, .20), vec3(.80, .33, .32), .35 * g1 + .3 * g2 + .35 * pap); cc = mix(cc, vec3(.60, .15, .16), smoothstep(-8., -30., vR.y)); cc = mix(cc, vec3(.86, .46, .42), smoothstep(6., 13., vR.y) * .35);`) + `
+      diffuseColor.rgb = cc;`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(.62, .36, wet);')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n ` + (kind === 'head' ? `if (cut > .01) { vec3 tn = texture2D(uCutN, cuv).xyz * 2. - 1.; normal = normalize(mix(normal, normalize(mat3(viewMatrix) * vec3(tn.z, tn.y * 1.5, tn.x * 1.5)), cut)); }`
+        : `{ vec3 e = vec3(.25, 0., 0.); float c0 = n3(vR * 1.9); vec3 gd = vec3(n3((vR + e.xyy) * 1.9) - c0, n3((vR + e.yxy) * 1.9) - c0, n3((vR + e.yyx) * 1.9) - c0); normal = normalize(normal - mat3(viewMatrix) * gd * .55); }`))
+      .replace('#include <clearcoat_normal_fragment_begin>', '#include <clearcoat_normal_fragment_begin>\n #ifdef USE_CLEARCOAT\n clearcoatNormal = normal;\n #endif')
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n material.clearcoat *= wet;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n totalEmissiveRadiance += vec3(.95, .03, .02) * uRed * wet * smoothstep(21., 1., distance(vQ.yz, vec2(-13., -39.)));`)
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.rgb = mix(gl_FragColor.rgb, sRGBTransferOETF(texture2D(uBg, gl_FragCoord.xy / uRes)).rgb, fd);');
+  }; return m;
+}
+/* the air: nose, throat, windpipe. It is squeezed where the tongue falls back. */
+const airWay = new THREE.CatmullRomCurve3([[76, 20], [65, 26], [55, 31], [49, 38], [38, 47], [14, 50.5], [-14, 49], [-36, 43], [-46.5, 30], [-46, 14], [-42, -2], [-38.5, -16], [-37.5, -32], [-35.5, -46], [-30, -60], [-29.5, -76], [-29.5, -100]].map(([z, y]) => new THREE.Vector3(-.6, y, z)));
+const flow = new THREE.Mesh(new THREE.TubeGeometry(airWay, 260, 1, 14), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: U,
+  vertexShader: `uniform float uNar, uT, uTr; varying float vU, vA, vF; varying vec2 vUv2; void main() { vU = uv.x; vUv2 = uv; vec3 c = position - normal; float g = smoothstep(.2, .0, abs(vU - .655)); g *= g;
+    float r = mix(3.9, 2.6, smoothstep(.0, .12, vU)) * (1. + .1 * sin(vU * 60. - uT * 7.)); r = mix(r, .55, g * uNar); r *= mix(1., .62, uNar * smoothstep(.62, .7, vU)); c.z += -5. * g * uNar + uTr * g * sin(uT * 150.) * .5; vec3 p = c + normal * r;
+    vec4 mv = modelViewMatrix * vec4(p, 1.); vF = abs(dot(normalize(normalMatrix * normal), normalize(-mv.xyz))); vA = mix(1., .38, uNar * smoothstep(.62, .7, vU)); gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: `uniform float uNar, uT, uGrow, uRed; varying float vU, vA, vF; varying vec2 vUv2; void main() { float sp = mix(1.35, .55, uNar), s = vU * 15. - uT * sp; float a = .5 + .5 * sin(s * 6.283 + sin(vUv2.y * 12.566 + vU * 20.) * .9), b = .5 + .5 * sin(s * 13.7 + vUv2.y * 18.85);
+    float k = pow(vF, 1.2) * (.68 + .28 * a * a + .06 * b); float n = smoothstep(.13, .0, abs(vU - .655)) * uNar; vec3 col = mix(mix(vec3(.36, .74, 1.), vec3(.97, .99, 1.), .25 + .75 * a * vF), vec3(1., .30, .24), n * .85);
+    gl_FragColor = vec4(col, k * vA * smoothstep(0., .13, vU) * smoothstep(.97, .84, vU) * smoothstep(90., 170., uGrow)); }` })); flow.renderOrder = 3; flow.frustumCulled = false; head.add(flow);
+let tongue = null;
+function buildHead(b64) {
+  const b = Uint8Array.from(atob(b64), c => c.charCodeAt(0)).buffer, [n, f, m, g] = new Uint32Array(b, 0, 4); let o = 16; const read = (T, k) => { const a = new T(b.slice(o, o + k * T.BYTES_PER_ELEMENT)); o += k * T.BYTES_PER_ELEMENT; return a; };
+  const mesh = (p, i, mat) => { const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(p, v => v / 200), 3)); q.setIndex(new THREE.BufferAttribute(i, 1)); q.computeVertexNormals(); const e = new THREE.Mesh(q, mat); e.frustumCulled = false; e.castShadow = e.receiveShadow = true; head.add(e); return e; };
+  const p = read(Int16Array, n * 3), i = read(Uint16Array, f * 3), tp = read(Int16Array, m * 3), ti = read(Uint16Array, g * 3), w = read(Uint8Array, n), k = read(Uint8Array, n);
+  const h = mesh(p, i, flesh('head')); h.geometry.setAttribute('aW', new THREE.BufferAttribute(w, 1, true)); h.geometry.setAttribute('aS', new THREE.BufferAttribute(k, 1, true)); tongue = mesh(tp, ti, flesh('tongue'));
+}
+{ const L = new THREE.TextureLoader(), tx = (f, c) => { const t = L.load(f); t.anisotropy = 8; if (c) t.colorSpace = THREE.SRGBColorSpace; return t; }; U.uCut.value = tx('head-cut.webp', 1); U.uCutN.value = tx('head-normal.webp'); }
+import('./head.js').then(m => buildHead(m.default)).catch(() => {});
+function headPose(q) {
+  head.visible = cur.head > .03 && !!tongue; if (!head.visible) return; U.uJ.value.set((cur.jaw + q.deg) * Math.PI / 180, cur.jawZ + q.fwd); U.uSl.value = q.sl; U.uGrow.value = cur.head * 215; renderer.getDrawingBufferSize(U.uRes.value);
+}
+function airFlow(t, dt) {
+  const wide = step === 5, c = key.shadow.camera; if (wide !== (c.top > 80)) { const s = wide ? 105 : 75; Object.assign(c, { left: -s, right: s, top: s, bottom: -s }); c.updateProjectionMatrix(); }
+  if (!wide && cur.head < .03) return; const n = 1 - ease(.3, 1, air.open), l = air.open > .3 ? 0 : snoring(t); air.level += (l - air.level) * Math.min(1, dt * 14);
+  U.uT.value = calm ? 0 : t % 600; U.uTr.value = calm ? 0 : n * clamp(air.level * 1.3 - .1, 0, 1); U.uNar.value = n; U.uRed.value = n * (.2 + .5 * air.level);
+}
+function breathe(on) { air.going = on; if (!on) { air.seat = 0; } airState(); }
 function airState() {
   const s = $('st'); if (!s) return; const v = air.open >= 1 ? 2 : air.open > 0 ? 1 : 0;
-  s.className = 'state ' + ['', 'mid', 'open'][v]; s.lastElementChild.textContent = ['Narrowed airway, snoring', 'The jaw comes forward', 'Normal airway, quiet'][v];
-  for (const b of tools.querySelectorAll('[data-w]')) b.setAttribute('aria-pressed', (b.dataset.w === '1') === (air.going || air.open > 0));
+  s.className = 'state ' + ['', 'mid', 'open'][v]; s.lastElementChild.textContent = air.going ? ['Narrowed airway, snoring', 'The jaw comes forward', 'Normal airway, quiet'][v] : 'Narrowed airway, snoring';
+  if (!air.going) s.className = 'state '; for (const b of tools.querySelectorAll('[data-w]')) b.setAttribute('aria-pressed', (b.dataset.w === '1') === air.going);
 }
 function airStep(dt) {
-  const was = air.open; if (air.held) return;
-  if (!air.going) { air.p = Math.max(0, air.p - dt * 3); return; }
-  if (air.p < 1) { air.p = Math.min(1, air.p + dt * 1.1); if (air.p === 1) snap(); return; }
-  if ((air.seat += dt) < .7) return; air.open = Math.min(1, air.open + dt / 2);
+  const was = air.open;
+  if (!air.going) { air.open = Math.max(0, air.open - dt * 1.6); if (!air.open) air.p = Math.max(0, air.p - dt * 1.8); return; }
+  if (air.p < 1) { air.p = Math.min(1, air.p + dt * .8); return; }
+  air.open = Math.min(1, air.open + dt / 2.6); if (was < .34 && air.open >= .34) snap();
   if ((was === 0) !== (air.open === 0) || (was < 1 && air.open === 1)) airState(); if (was < 1 && air.open === 1 && !done) finish();
 }
-function drawAir(t) {
-  if (!sheetOk) return; const c = ac2, cell = (n, a) => { c.globalAlpha = a; c.drawImage(sheet, n % 8 * 480, (n / 8 | 0) * 533, 480, 533, 0, 0, 540, 600); };
-  const level = air.open > 0 ? 0 : snoring(t), beat = level > .16 && !calm ? Math.floor(t * 24) % 4 : 0;
-  if (air.open > 0) { const f = air.open * 18, i = Math.floor(f); cell(36 + i, 1); if (i < 18) cell(37 + i, f - i); } else cell(air.p === 0 ? beat : air.p === 1 ? 32 + beat : 4 + Math.min(27, air.p * 28 | 0), 1);
-  c.globalAlpha = 1; const glow = (x, y, r, col, a) => { const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, col); g.addColorStop(1, 'transparent'); c.globalAlpha = a; c.fillStyle = g; c.fillRect(x - r, y - r, 2 * r, 2 * r); c.globalAlpha = 1; };
-  if (air.open < .4) glow(390, 285, 78, '#ff2d2d', (1 - air.open / .4) * (.3 + .5 * level));
-  if (air.open > 0) { const a = calm ? .5 : (t % 1.8) / 1.8, x = 218 - a * 46; c.globalAlpha = Math.sin(a * Math.PI) * .95; c.strokeStyle = '#fff'; c.lineWidth = 9; c.lineCap = c.lineJoin = 'round'; c.beginPath(); c.moveTo(x + 52, 262); c.lineTo(x - 20, 262); c.moveTo(x + 2, 242); c.lineTo(x - 20, 262); c.lineTo(x + 2, 282); c.stroke(); c.globalAlpha = 1; }
-}
-{ let sx = null, moved = 0; const a = $('air'), end = () => { if (sx === null) return; sx = null; air.held = false; if (air.p > .35 || moved < 6) breathe(true); };
-  a.addEventListener('pointerdown', e => { audio(); idle = 0; if (air.going) return; sx = e.clientX; moved = 0; air.held = true; try { a.setPointerCapture(e.pointerId); } catch {} });
-  a.addEventListener('pointermove', e => { if (sx === null) return; const d = e.clientX - sx; sx = e.clientX; moved += Math.abs(d); idle = 0; air.p = clamp(air.p + d / (a.clientWidth * .26), 0, .98); if (air.p > .8) end(); });
-  a.addEventListener('pointerup', end); a.addEventListener('pointercancel', end); }
 
 /* a plain credit card at its real size: 85.6 x 54 x 0.76 mm */
 let cardOn = false; const card = new THREE.Group(); card.visible = false; scene.add(card);
@@ -355,7 +424,7 @@ let from = 7;   // where the thin part was opened from: 0 the start screen, 7 th
 const afterThin = () => from ? 'Finish' : 'Start the guide';
 function finale() {
   free = true; done = true; say('You Know How It Works', `Your setting: lower tray <b>${word(click.lo)}</b>, upper tray <b>${word(click.up)}</b>. Now play with it freely, or turn it with your finger.`);
-  nextB.hidden = false; nextB.disabled = false; nextB.textContent = 'Get QuietLab Pro'; helpB.hidden = false; helpB.textContent = 'Start again'; win();
+  nextB.hidden = false; nextB.disabled = false; nextB.textContent = 'Get QuietLab Pro'; helpB.hidden = false; helpB.textContent = 'Start again'; win(true);
 }
 nextB.onclick = () => { audio(); if (step === 7) { const a = document.createElement('a'); a.href = PRODUCT; a.target = '_blank'; a.rel = 'noopener'; a.click(); return; } if (step === 5) from = 7; go(step === 6 && !from ? 1 : step === 1 ? 3 : step + 1); if (step === 1) $('title').scrollIntoView({ block: 'nearest' }); };
 helpB.onclick = async () => {
@@ -377,7 +446,7 @@ function labels(now) {
 function ghost(t) {
   const g = $('ghost'); let a, b; if (!drag && !done && !busy && idle > 1.6 && ready) {
     if (step === 1) { const k = on.lo ? 'up' : 'lo'; if (!on[k]) { const q = new THREE.Vector3(0, -5, k === 'lo' ? D - 5 : -D + 5); a = shellPoint(k, cur[k + 'Off'], cur[k + 'Sl'], q); b = shellPoint(k, 0, 0, q); } }
-    if (step === 3) { a = anchor('up'); b = anchor('lo').add(new THREE.Vector3(0, 16, 0)); } if (step === 5 && !air.going) { const e = $('air'), k = e.clientWidth / 540, X = e.offsetLeft, Y = e.offsetTop; a = { x: X + 70 * k, y: Y + 135 * k }; b = { x: X + 185 * k, y: Y + 150 * k }; } if (step === 4) { if (!sub) { a = rig.localToWorld(new THREE.Vector3(8, 0, D)); b = new THREE.Vector3(8, -6, D); } else { a = anchor('jaw'); b = a.clone().add(new THREE.Vector3(0, 26, 0)); } }
+    if (step === 3) { a = anchor('up'); b = anchor('lo').add(new THREE.Vector3(0, 16, 0)); } if (step === 4) { if (!sub) { a = rig.localToWorld(new THREE.Vector3(8, 0, D)); b = new THREE.Vector3(8, -6, D); } else { a = anchor('jaw'); b = a.clone().add(new THREE.Vector3(0, 26, 0)); } }
   }
   if (!a) { g.style.opacity = 0; return; } const u = (t % 2.2) / 2.2, e = clamp((u - .15) / .6, 0, 1), k = e * e * (3 - 2 * e), p = a.isVector3 ? scr(a) : a, q = b.isVector3 ? scr(b) : b; g.style.opacity = u < .1 ? u * 10 : u > .82 ? Math.max(0, (1 - u) / .18) : 1; g.style.transform = `translate(${mix(p.x, q.x, k)}px,${mix(p.y, q.y, k)}px) scale(${u < .15 ? 1.35 - u * 2.300 : 1})`;
 }
@@ -390,8 +459,8 @@ function frame(ms) {
   if (!seen || document.hidden) return; idle += dt;
   for (const k in cur) { const s = speed[k] || (k.endsWith('Off') ? 13 : k.endsWith('Sl') ? 24 : k === 'fold' || k === 'jaw' ? 9 : 5.5); cur[k] += (to[k] - cur[k]) * (calm ? 1 : 1 - Math.exp(-s * dt)); }
   if ((step === 0 || step === 7) && !drag && !calm && idle > (step ? 2 : 0)) orbit.az += dt * 9;
-  rig.visible = step !== 5 || cur.az < 70; if (step === 5 && cur.az > 70) mouth.visible = false; pose(); if (step === 5 && cur.az > 70) mouth.visible = false;
-  scene.updateMatrixWorld(); camera(); labels(ms); ghost(t); if (step === 5) { airStep(dt); drawAir(t); } renderer.render(scene, cam);
+  if (step === 5) airStep(dt); airFlow(t, dt); pose();
+  scene.updateMatrixWorld(); camera(); labels(ms); ghost(t); renderer.render(scene, cam);
 }
 
 /* ------------------------------------------------ start */
@@ -409,4 +478,4 @@ import('./model.js').then(m => {
   }, () => { nextB.textContent = 'The 3D model could not load'; });
 }).catch(() => { nextB.textContent = 'The 3D model could not load'; });
 new ResizeObserver(layout).observe(stage); document.fonts?.ready.then(layout); layout(); requestAnimationFrame(frame);
-window.__qlp = { go, cur, to, click, on, get step() { return step; }, get done() { return done; }, P, scr, anchor, shellPoint, THREE, orbit: () => orbit, air };
+window.__qlp = { SFX, go, cur, to, click, on, get step() { return step; }, get done() { return done; }, P, scr, anchor, shellPoint, THREE, orbit: () => orbit, air, head };

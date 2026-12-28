@@ -22,10 +22,7 @@ header nav{display:flex;gap:32px}header nav a{color:var(--ink);text-decoration:n
 #stage{position:relative;height:calc(100svh - 113px);min-height:620px;max-height:1000px;background:#e6e6e8;color:var(--ink);overflow:hidden;user-select:none;-webkit-user-select:none}
 #gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:pan-y;cursor:default}
 #gl.can{cursor:grab}#gl.has{cursor:grabbing}
-#air{position:absolute;opacity:0;pointer-events:none;transition:opacity .6s}
-#air canvas{width:100%;height:100%;display:block;touch-action:pan-y;border-radius:12px}
-@media (min-width:861px){#panel{z-index:1}#stage::after{content:"";position:absolute;inset:0 auto 0 0;width:calc(max(24px,4vw) + min(400px,36vw) + 44px);background:linear-gradient(90deg,#e6e6e8 0,#e9e9ea 88%,#e9e9ea00);opacity:0;transition:opacity .3s;pointer-events:none}#stage[data-view=edge]::after{opacity:1}}
-#stage[data-step="5"] #air{opacity:1;pointer-events:auto;cursor:grab}
+@media (min-width:861px){#panel{z-index:1}#stage::after{content:"";position:absolute;inset:0 auto 0 0;width:calc(max(24px,4vw) + min(400px,36vw) + 44px);background:linear-gradient(90deg,#e6e6e8 0,#e9e9ea 88%,#e9e9ea00);opacity:0;transition:opacity .3s;pointer-events:none}#stage[data-view=edge]::after,#stage[data-step="5"]::after{opacity:1}}
 #panel{position:absolute;left:max(24px,4vw);top:0;bottom:0;width:min(400px,36vw);display:flex;flex-direction:column;justify-content:center;gap:22px;pointer-events:none}
 #panel>*{pointer-events:auto}
 #title{font-size:clamp(32px,3.6vw,50px)}
@@ -78,7 +75,7 @@ dt{font:500 clamp(38px,4.6vw,64px)/1 var(--h);white-space:nowrap}dd{margin:12px 
 .plain li:last-child{border-bottom:1px solid #d6dbe8}
 
 .night{background:var(--navy);color:#fff;text-align:center}.night p{margin-block:16px 28px;max-width:52ch;color:#d5def8}
-footer{display:flex;justify-content:space-between;padding:22px max(16px,5vw);background:var(--navy);color:#b9c8f2;border-top:1px solid #1d2866;font-size:16px}footer a{color:inherit;padding:4px 0}
+footer{display:flex;flex-wrap:wrap;gap:4px 24px;justify-content:space-between;padding:22px max(16px,5vw);background:var(--navy);color:#b9c8f2;border-top:1px solid #1d2866;font-size:16px}footer a{color:inherit;padding:4px 0}
 
 @media(max-width:860px){
   #stage{height:calc(100svh - 94px);min-height:570px}
