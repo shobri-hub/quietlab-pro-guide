@@ -366,7 +366,8 @@ function airPose() {
 }
 const GLSL = `
 uniform vec2 uJ; uniform float uSl, uTr, uRed, uGrow, uT; varying vec3 vR, vQ;
-vec3 jawMove(vec3 p, float w) { float a = uJ.x * w, c = cos(a), s = sin(a); vec2 d = p.yz - vec2(14., -40.); return vec3(p.x, 14. + d.x * c - d.y * s, -40. + d.y * c + d.x * s + uJ.y * w); }`;
+vec3 jawMove(vec3 p, float w) { float a = uJ.x * w, c = cos(a), s = sin(a); vec2 d = p.yz - vec2(14., -40.); return vec3(p.x, 14. + d.x * c - d.y * s, -40. + d.y * c + d.x * s + uJ.y * w); }
+float under(vec3 p) { return smoothstep(8., 21., length(p.yz - vec2(-26., 2.))) * smoothstep(25., 8., p.z) * smoothstep(-38., -26., p.y); }`;   // how much the muscle below goes back with the tongue
 const NOISE = `
 uniform sampler2D uBg, uCut, uCutN; uniform vec2 uRes; float wet;
 float h3(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -376,22 +377,23 @@ function flesh(kind) {
   const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: .4, clearcoat: .55, clearcoatRoughness: .28, envMapIntensity: .5 }); m.customProgramCacheKey = () => 'f' + kind;
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, U);
-    s.vertexShader = GLSL + (kind === 'head' ? 'attribute float aW, aS; varying float vS;\n' : '\n') + s.vertexShader.replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n { float w = ${kind === 'head' ? 'aW' : '1.'}, a = uJ.x * w; objectNormal.yz = mat2(cos(a), sin(a), -sin(a), cos(a)) * objectNormal.yz; }`)
+    s.vertexShader = GLSL + (kind === 'head' ? 'attribute float aW, aS; varying float vS;\n' : 'attribute float aW, aS; varying float vS;\n') + s.vertexShader.replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n { float w = aW, a = uJ.x * w; objectNormal.yz = mat2(cos(a), sin(a), -sin(a), cos(a)) * objectNormal.yz; }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n vR = position; ` + (kind === 'head' ? `vS = aS; transformed = jawMove(position, aW);
         { float u = smoothstep(17., 3., distance(position.yz, vec2(8., -39.))) * step(position.x, 8.); transformed.z += u * (uTr * sin(uT * 150.) * 1.5 - uSl * -.12);
-          float m = smoothstep(8., 21., length(position.yz - vec2(-26., 2.))) * smoothstep(25., 8., position.z) * smoothstep(-38., -26., position.y) * smoothstep(8., 2., position.y) * smoothstep(-40., -33., position.z) * smoothstep(-21., -14., position.x); transformed.z += uSl * m; }   // the muscle under the tongue goes back with it`
-        : `{ float b = smoothstep(4., -26., position.z); transformed.z += uSl + uTr * b * sin(uT * 95. + position.y * .3) * 1.35; transformed.y += uTr * b * sin(uT * 95. + position.z * .3) * .8; transformed = jawMove(transformed, 1.); }`) + ` vQ = transformed;`);
-    s.fragmentShader = GLSL + NOISE + (kind === 'head' ? 'varying float vS;\n' : '\n') + s.fragmentShader
+          transformed.z += uSl * under(position) * smoothstep(8., 2., position.y) * smoothstep(-40., -33., position.z) * smoothstep(-21., -14., position.x); }   // the muscle under the tongue goes back with it`
+        : `vS = aS; { float b = smoothstep(4., -26., position.z) * aS * aS; transformed.z += uSl * mix(under(position), 1., aS) + uTr * b * sin(uT * 95. + position.y * .3) * 1.35; transformed.y += uTr * b * sin(uT * 95. + position.z * .3) * .8; transformed = jawMove(transformed, aW); }`) + ` vQ = transformed;`);
+    s.fragmentShader = GLSL + NOISE + 'varying float vS;\n' + s.fragmentShader
       .replace('#include <map_fragment>', `#include <map_fragment>\n float fd = fade(); if (fd > .995) discard; wet = 1.; float cut = 0.; vec3 cc; float g1 = n3(vR * .35), g2 = n3(vR * 1.7);
       ` + (kind === 'head' ? `cut = smoothstep(-.32, -.12, vR.x); vec2 cuv = vec2((vR.z + 118.) / 180., (vR.y + 100.) / 212.);
         vec3 wall = mix(vec3(.66, .17, .17), vec3(.80, .31, .28), g1 * .6 + g2 * .4) * mix(1., .55, smoothstep(2., 32., -vR.x));
         vec3 sk = mix(vec3(.82, .55, .42), vec3(.85, .59, .46), g1 * .6 + g2 * .2); float lp = smoothstep(9., 4., abs(vR.y - 7.)) * smoothstep(36., 41., vR.z) * smoothstep(25., 20., -vR.x); sk = mix(sk, vec3(.70, .30, .27), lp * .7);
         cc = mix(wall, sk, smoothstep(.35, .65, vS)); wet = mix(1., .12, smoothstep(.35, .65, vS)); cc = mix(cc, texture2D(uCut, cuv).rgb, cut); wet = mix(wet, .6, cut);`
-      : `float pap = n3(vR * 4.5); cc = mix(vec3(.78, .30, .31), vec3(.84, .38, .37), .6 * g1 + .4 * pap); cc = mix(cc, vec3(.70, .22, .24), smoothstep(-6., -30., vR.y) * .7); cc = mix(cc, vec3(.62, .17, .19), exp(-vR.x * vR.x * .9) * smoothstep(2., 8., vR.y) * .45);`) + `
+      : `float pap = n3(vR * 4.5); cc = mix(vec3(.78, .30, .31), vec3(.84, .38, .37), .6 * g1 + .4 * pap); cc = mix(cc, vec3(.70, .22, .24), smoothstep(-6., -30., vR.y) * .7); cc = mix(cc, vec3(.62, .17, .19), exp(-vR.x * vR.x * .9) * smoothstep(2., 8., vR.y) * .45);
+        cut = smoothstep(.93, .30, vS + (g1 - .5) * .22); vec2 cuv = vec2((vR.z + 118.) / 180., (vR.y + 100.) / 212.); cc = mix(cc, texture2D(uCut, cuv).rgb, cut); wet = mix(1., .6, cut);   // one body: the tongue runs into the muscle that carries it`) + `
       diffuseColor.rgb = cc;`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(.62, .36, wet);')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n ` + (kind === 'head' ? `if (cut > .01) { vec3 tn = texture2D(uCutN, cuv).xyz * 2. - 1.; normal = normalize(mix(normal, normalize(mat3(viewMatrix) * vec3(tn.z, tn.y * 1.5, tn.x * 1.5)), cut)); }`
-        : `{ vec3 e = vec3(.25, 0., 0.); float c0 = n3(vR * 3.4); vec3 gd = vec3(n3((vR + e.xyy) * 3.4) - c0, n3((vR + e.yxy) * 3.4) - c0, n3((vR + e.yyx) * 3.4) - c0); normal = normalize(normal - mat3(viewMatrix) * gd * .07); }`))
+        : `{ vec3 tn = texture2D(uCutN, cuv).xyz * 2. - 1.; normal = normalize(mix(normal, normalize(mat3(viewMatrix) * vec3(tn.z, tn.y * 1.5, tn.x * 1.5)), cut * .8)); vec3 e = vec3(.25, 0., 0.); float c0 = n3(vR * 3.4); vec3 gd = vec3(n3((vR + e.xyy) * 3.4) - c0, n3((vR + e.yxy) * 3.4) - c0, n3((vR + e.yyx) * 3.4) - c0); normal = normalize(normal - mat3(viewMatrix) * gd * .07); }`))
       .replace('#include <clearcoat_normal_fragment_begin>', '#include <clearcoat_normal_fragment_begin>\n #ifdef USE_CLEARCOAT\n clearcoatNormal = normal;\n #endif')
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n material.clearcoat *= wet;')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n totalEmissiveRadiance += vec3(.95, .03, .02) * uRed * wet * smoothstep(21., 1., distance(vQ.yz, vec2(-13., -39.)));`)
@@ -412,7 +414,7 @@ function buildHead(b64) {
   const b = Uint8Array.from(atob(b64), c => c.charCodeAt(0)).buffer, [n, f, m, g] = new Uint32Array(b, 0, 4); let o = 16; const read = (T, k) => { const a = new T(b.slice(o, o + k * T.BYTES_PER_ELEMENT)); o += k * T.BYTES_PER_ELEMENT; return a; };
   const mesh = (p, i, mat) => { const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(p, v => v / 200), 3)); q.setIndex(new THREE.BufferAttribute(i, 1)); q.computeVertexNormals(); const e = new THREE.Mesh(q, mat); e.frustumCulled = false; e.castShadow = e.receiveShadow = true; head.add(e); return e; };
   const p = read(Int16Array, n * 3), i = read(Uint16Array, f * 3), tp = read(Int16Array, m * 3), ti = read(Uint16Array, g * 3), w = read(Uint8Array, n), k = read(Uint8Array, n);
-  const h = mesh(p, i, flesh('head')); h.geometry.setAttribute('aW', new THREE.BufferAttribute(w, 1, true)); h.geometry.setAttribute('aS', new THREE.BufferAttribute(k, 1, true)); tongue = mesh(tp, ti, flesh('tongue'));
+  const h = mesh(p, i, flesh('head')); h.geometry.setAttribute('aW', new THREE.BufferAttribute(w, 1, true)); h.geometry.setAttribute('aS', new THREE.BufferAttribute(k, 1, true)); tongue = mesh(tp, ti, flesh('tongue')); tongue.geometry.setAttribute('aS', new THREE.BufferAttribute(read(Uint8Array, m), 1, true)); tongue.geometry.setAttribute('aW', new THREE.BufferAttribute(read(Uint8Array, m), 1, true));
 }
 { const L = new THREE.TextureLoader(), tx = (f, c) => { const t = L.load(f); t.anisotropy = 8; if (c) t.colorSpace = THREE.SRGBColorSpace; return t; }; U.uCut.value = tx('head-cut.webp', 1); U.uCutN.value = tx('head-normal.webp'); }
 import('./head.js').then(m => buildHead(m.default)).catch(() => {});
