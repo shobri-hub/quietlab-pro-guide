@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QuietLab Pro hands-on guide</title>
+<meta name="robots" content="noindex,nofollow">
+<meta name="description" content="Learn how QuietLab Pro works with an interactive 3D model.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&display=swap">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div class="bar">Try it risk-free for 30 nights</div>
+<header>
+  <nav aria-label="QuietLab"><a href="https://quietlab.com" target="_blank" rel="noopener">Shop</a><a href="https://quietlab.com/pages/support" target="_blank" rel="noopener">Support</a></nav>
+  <a class="logo" href="https://quietlab.com" target="_blank" rel="noopener"><img src="logo.svg" alt="QuietLab" width="132" height="28"></a>
+  <a class="shop" href="https://quietlab.com/products/quietlab-pro%C2%AE-anti-snoring-mouthpiece" target="_blank" rel="noopener">Shop QuietLab Pro</a>
+</header>
+
+<main>
+<section id="stage" data-step="0" aria-label="Interactive 3D QuietLab Pro">
+  <canvas id="gl" aria-hidden="true"></canvas>
+  <div id="air" aria-hidden="true"><canvas id="airc" width="540" height="600"></canvas></div>
+  <div id="ghost" aria-hidden="true"><i></i></div>
+  <div id="tags" aria-hidden="true"></div>
+
+  <button id="sound" type="button" aria-pressed="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="on" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/><path class="off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg><span>Sound on</span></button>
+
+  <div id="panel">
+    <div id="copy" aria-live="polite">
+      <h1 id="title">Learn QuietLab Pro With Your Hands</h1>
+      <p id="text">Click the clear trays into the blue frame, choose a setting, fold it, put it on, and see what it does for your airway.</p>
+    </div>
+    <div id="tools"></div>
+    <div id="go"><button id="next" class="btn" type="button" disabled>Loading the 3D model</button><button id="help" class="quiet" type="button" hidden>Do this move for me</button></div>
+  </div>
+</section>
+
+<section class="band" id="real">
+  <h2>The Same Moves With The Real One</h2>
+  <div class="photos">
+    <figure><img src="photo-half.jpg" alt="Two hands holding a half-folded QuietLab Pro by its back ends" loading="lazy"><figcaption><b>Fold it</b>Hold the back ends and bring the upper tray over the lower one.</figcaption></figure>
+    <figure><img src="photo-folded.jpg" alt="QuietLab Pro folded closed, held from the side" loading="lazy"><figcaption><b>Folded closed</b>This is how it goes in. The notch in the front marks the upper tray.</figcaption></figure>
+    <figure><img src="photo-worn.jpg" alt="A woman smiling with QuietLab Pro on her teeth" loading="lazy"><figcaption><b>On your teeth</b>Clear trays over the teeth, one thin blue line between them.</figcaption></figure>
+  </div>
+</section>
+
+<section class="band blue" id="facts">
+  <dl>
+    <div><dt>25</dt><dd>settings. The upper and the lower tray both adjust, so you can match your own bite.</dd></div>
+    <div><dt>Thin</dt><dd>The blue frame is thinner than a credit card, for a barely-there feel.</dd></div>
+    <div><dt>Flexes</dt><dd>to the width of your jaw, in medical-grade, BPA-free material.</dd></div>
+    <div><dt>Moves</dt><dd>with your mouth, so you can still breathe naturally.</dd></div>
+  </dl>
+</section>
+
+<section class="band" id="night">
+  <div class="two">
+      <h2>Your First Night</h2>
+      <ul class="plain">
+        <li>Rinse it with water before you take a tray off. It comes loose more easily.</li>
+        <li>Wear it for 10 to 20 minutes before you go to sleep.</li>
+        <li>Every setting keeps your airway open. If the fit does not feel right, move a tray and try another one.</li>
+        <li>In the morning, rinse it, dry it and keep it in its case.</li>
+      </ul>
+  </div>
+</section>
+
+<section class="band night" id="buy">
+  <h2>Ready To Try The Real One?</h2>
+  <p>Try QuietLab Pro risk-free for 30 nights. If it is not for you, return it for a full refund.</p>
+  <a class="btn light" href="https://quietlab.com/products/quietlab-pro%C2%AE-anti-snoring-mouthpiece" target="_blank" rel="noopener">Get QuietLab Pro</a>
+</section>
+</main>
+<footer><span>© 2026 QuietLab</span><a href="https://quietlab.com/pages/support" target="_blank" rel="noopener">Support</a></footer>
+<noscript>This guide needs JavaScript for the 3D model.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>
