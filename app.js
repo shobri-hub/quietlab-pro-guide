@@ -16,7 +16,7 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), mix = (a, b, t) => a + (
 const cur = { fold: OPEN, loOff: 0, loSl: 0, upOff: 0, upSl: 0, sq: 0, in: 1, jaw: 0, jawZ: 0, teeth: 0, card: 0, thin: 0, fov: 26, head: 0, az: 48, el: 14, R: 40, cx: 0, cy: 6, cz: 12 };
 const to = { ...cur }, speed = {};
 const click = { lo: 0, up: 0 }, on = { lo: true, up: true };
-let step = 0, sub = 0, done = false, ready = false, free = false, orbit = { az: 0, el: 0 }, idle = 0, busy = false;
+let step = 0, sub = 0, done = false, ready = false, free = false, orbit = { az: 0, el: 0, z: 1, x: 0, y: 0 }, idle = 0, busy = false;
 const set = o => Object.assign(to, o);
 const rel = () => click.lo - click.up;
 
@@ -182,10 +182,11 @@ function layout() {
   c.fillStyle = '#e6e6e8'; c.fillRect(0, 0, bg.width, bg.height); const g = c.createRadialGradient(x, y, 0, x, y, R); g.addColorStop(0, '#f1f1f2'); g.addColorStop(.6, '#e9e9eb'); g.addColorStop(1, '#e6e6e8'); c.fillStyle = g; c.fillRect(0, 0, bg.width, bg.height); bgT.dispose(); bgT.needsUpdate = true;
 }
 function camera() {
-  cam.fov = cur.fov;
-  const f = Math.tan(cam.fov * Math.PI / 360), d = cur.R * H / (Math.min(box.w, box.h * 1.12) * f), az = (cur.az + orbit.az) * Math.PI / 180, el = clamp(cur.el + orbit.el, -70, 80) * Math.PI / 180;
+  const near = orbit.z > 1.04 ? '1' : ''; if (stage.dataset.near !== near) stage.dataset.near = near;   // zoomed in: the text gets a plain ground
+  cam.fov = cur.fov; cam.zoom = orbit.z;              // a lens zoom, so the point under the cursor stays exactly there
+  const f = Math.tan(cam.fov * Math.PI / 360), d = cur.R * H / (Math.min(box.w, box.h * 1.12) * f), az = (cur.az + orbit.az) * Math.PI / 180, el = clamp(cur.el + orbit.el, -86, 86) * Math.PI / 180;
   cam.position.set(cur.cx + d * Math.cos(el) * Math.sin(az), cur.cy + d * Math.sin(el), cur.cz + d * Math.cos(el) * Math.cos(az)); cam.lookAt(cur.cx, cur.cy, cur.cz);
-  cam.setViewOffset(W, H, W / 2 - (box.x + box.w / 2), H / 2 - (box.y + box.h / 2), W, H); cam.updateMatrixWorld();
+  cam.setViewOffset(W, H, W / 2 - (box.x + box.w / 2) - orbit.x, H / 2 - (box.y + box.h / 2) - orbit.y, W, H); cam.updateMatrixWorld();
 }
 const v3 = new THREE.Vector3(), scr = p => { const q = p.clone().project(cam); return { x: (q.x + 1) / 2 * W, y: (1 - q.y) / 2 * H }; };
 
@@ -196,7 +197,7 @@ const shellPoint = (w, off, sl, base) => parent[w]().localToWorld(v3.set(base.x,
 function pick(e) {
   const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; mouse.set(x / W * 2 - 1, 1 - y / H * 2); ray.setFromCamera(mouse, cam);
   const h = ray.intersectObjects([rig, ...(mouth.visible ? [mouth] : [])], true).find(h => h.object.userData.part); let best = h ? { part: h.object.userData.part, p: h.point } : null;
-  if (!best) { let m = 60; for (const w of ['lo', 'up', 'jaw']) { const a = anchor(w); if (!a) continue; const s = scr(a), d = Math.hypot(s.x - x, s.y - y); if (d < m) { m = d; best = { part: w, p: a }; } } }
+  if (!best) { let m = step === 4 ? 60 : 24; for (const w of ['lo', 'up', 'jaw']) { const a = anchor(w); if (!a) continue; const s = scr(a), d = Math.hypot(s.x - x, s.y - y); if (d < m) { m = d; best = { part: w, p: a }; } } }
   return { x, y, ...best };
 }
 function anchor(w) {
@@ -213,17 +214,34 @@ function canGrab(part) {
   if (step === 4) return sub === 0 ? (part && part !== 'jaw' && part !== 'gumtop' ? 'in' : null) : (part === 'jaw' ? 'jaw' : null);
   return null;
 }
+/* the camera is free in every step: one finger beside the parts turns it, two fingers turn and zoom from anywhere, the wheel zooms */
+const touches = new Map(); let pinch = null;
+function turn(dx, dy) { orbit.used = true; orbit.az -= dx * .35; orbit.el = clamp(orbit.el + dy * .3, -86 - cur.el, 86 - cur.el); }
+function zoom(k, x, y) {                              // the point under the fingers stays where it is
+  const z = clamp(orbit.z * k, .6, 4), r = z / orbit.z, cx = box.x + box.w / 2, cy = box.y + box.h / 2, mx = Math.abs(z - 1) * box.w * .6, my = Math.abs(z - 1) * box.h * .6; orbit.used = true; orbit.z = z;
+  orbit.x = clamp(orbit.x * r + (1 - r) * (x - cx), -mx, mx); orbit.y = clamp(orbit.y * r + (1 - r) * (y - cy), -my, my);
+}
+const two = () => { const [a, b] = [...touches.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)) }; };
+const at = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+cv.addEventListener('wheel', e => {
+  if (!ready || (scrollY > 60 && !e.ctrlKey)) return; const dy = e.deltaY * (e.deltaMode ? 33 : 1), z = orbit.z, p = at(e); zoom(Math.exp(-clamp(dy, -160, 160) * (e.ctrlKey ? .01 : .0018)), p.x, p.y); if (orbit.z !== z || e.ctrlKey) { e.preventDefault(); idle = 0; }   // fully zoomed out: the page scrolls on
+}, { passive: false });
+stage.addEventListener('gesturestart', e => e.preventDefault());
 cv.addEventListener('pointerdown', e => {
-  if (!ready || step === 0 || e.button) return; audio(); idle = 0; const h = pick(e), k = canGrab(h.part); if (h.part) name(h.part);
-  drag = { k, x: h.x, y: h.y, x0: h.x, y0: h.y, id: e.pointerId }; try { cv.setPointerCapture(e.pointerId); } catch {}
+  if (!ready || e.button) return; audio(); idle = 0; try { cv.setPointerCapture(e.pointerId); } catch {}
+  touches.set(e.pointerId, at(e)); if (touches.size > 1) { const d = drag; endDrag(); if (d) release(d); pinch = touches.size === 2 ? two() : pinch; return; }
+  const h = pick(e), k = canGrab(h.part); if (h.part) name(h.part);
+  drag = { k, x: h.x, y: h.y, x0: h.x, y0: h.y, id: e.pointerId };
   if (k === 'lo' || k === 'up') { const l = P[k].worldToLocal(h.p.clone()); Object.assign(drag, { base: l, off: cur[k + 'Off'], sl: cur[k + 'Sl'], raw: cur[k + 'Off'], n: click[k] }); }
   if (k === 'fold') { drag.base = P.UP.worldToLocal(h.p.clone()); drag.shut = done && shut; }
   cv.classList.toggle('has', !!k);
 });
 cv.addEventListener('pointermove', e => {
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, at(e));
+  if (pinch) { if (touches.size === 2) { const n = two(); idle = 0; turn(n.x - pinch.x, n.y - pinch.y); zoom(n.d / pinch.d, n.x, n.y); pinch = n; } return; }
   if (!drag) { if (e.pointerType === 'mouse' && ready && step && (e.timeStamp - (pointer.t || 0)) > 70) { pointer.t = e.timeStamp; cv.classList.toggle('can', !!canGrab(pick(e).part)); } return; }
-  const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, dx = x - drag.x, dy = y - drag.y, k = drag.k; drag.x = x; drag.y = y; idle = 0;
-  if (!k) { orbit.az -= dx * .35; orbit.el = clamp(orbit.el + (e.pointerType === 'touch' ? 0 : dy * .25), -50, 55); return; }
+  if (e.pointerId !== drag.id) return; const { x, y } = at(e), dx = x - drag.x, dy = y - drag.y, k = drag.k; drag.x = x; drag.y = y; idle = 0;
+  if (!k) { turn(dx, dy); return; }
   if (k === 'lo' || k === 'up') moveTray(k, dx, dy);
   else if (k === 'fold') { const f = a => { const b = a * Math.PI / 180, r = HINGE / b, p = drag.base; return rig.localToWorld(new THREE.Vector3(p.x, r * (1 - Math.cos(b)) + p.y * Math.cos(b) - p.z * Math.sin(b), -r * Math.sin(b) + p.y * Math.sin(b) + p.z * Math.cos(b))); };
     to.fold = clamp(to.fold + clamp(solve1(f, cur.fold, 1, dx, dy), -14, 14), 60, 180); cur.fold = to.fold; if (done) { if (shut !== to.fold > 171) hinge(to.fold > 171); } else if (to.fold > 171) { endDrag(); foldDone(); } }
@@ -244,12 +262,17 @@ function moveTray(k, dx, dy) {
   if (d.raw < 3.2 && d.max > 7) { endDrag(); seat(k, n); } d.max = Math.max(d.max || 0, d.raw);
 }
 function endDrag() { drag = null; cv.classList.remove('has'); }
+function lift(e) {                                    // one of two fingers lifted: the other one goes on turning
+  touches.delete(e.pointerId); if (!pinch) return false; if (touches.size === 1) { const [[id, p]] = touches; pinch = null; drag = { k: null, x: p.x, y: p.y, x0: 1e4, y0: 1e4, id }; } else pinch = touches.size === 2 ? two() : touches.size ? pinch : null; return true;
+}
 cv.addEventListener('pointerup', e => {
-  const d = drag; if (!d) return; endDrag(); if (e.type === 'pointerup' && Math.hypot(d.x - d.x0, d.y - d.y0) < 6) { if (d.k) tap(d.k); return; }
+  if (lift(e)) return; const d = drag; if (!d || e.pointerId !== d.id) return; endDrag(); if (Math.hypot(d.x - d.x0, d.y - d.y0) < 6) { if (d.k) tap(d.k); return; } release(d);
+});
+function release(d) {
   if (d.k === 'fold' && to.fold > 150) { if (!done) foldDone(); else if (d.shut && to.fold < 174) { set({ fold: OPEN }); if (shut) hinge(false); } else { set({ fold: 180 }); if (!shut) hinge(true); } } /* a small pull is enough to open it */ if (d.k === 'in' && to.in > .38) inDone(); if (d.k === 'jaw' && to.jaw < 16) biteDone();
   if (d.k === 'lo' || d.k === 'up') { if (on[d.k]) set({ [d.k + 'Off']: 0 }); else if (cur[d.k + 'Off'] < 11) seat(d.k, near(d.k)); }
-});
-cv.addEventListener('pointercancel', () => { const d = drag; endDrag(); if (d && (d.k === 'lo' || d.k === 'up') && on[d.k]) set({ [d.k + 'Off']: 0 }); });
+}
+cv.addEventListener('pointercancel', e => { if (lift(e)) return; const d = drag; endDrag(); if (d && (d.k === 'lo' || d.k === 'up') && on[d.k]) set({ [d.k + 'Off']: 0 }); });
 function tap(k) {
   if (k === 'lo' || k === 'up') { if (on[k]) { if (step === 1) { on[k] = false; set({ [k + 'Off']: 14 }); pop(); refresh(); } } else seat(k, near(k)); }
   else if (k === 'fold') swing(); else if (k === 'in') inDone(); else if (k === 'jaw') biteDone();
@@ -288,7 +311,7 @@ const VIEW = {
 };
 function go(n) {
   if (n > 2) on.lo = on.up = true;
-  cv.style.touchAction = n > 0 && n < 5 ? 'none' : 'pan-y'; step = n; sub = 0; done = false; free = false; idle = 0; busy = false; orbit = { az: 0, el: 0 }; speed.in = 9; stage.dataset.step = n; stage.dataset.view = ''; tools.innerHTML = ''; set(VIEW[n]);
+  touches.clear(); pinch = drag = null; step = n; sub = 0; done = false; free = false; idle = 0; busy = false; orbit = { az: 0, el: 0, z: 1, x: 0, y: 0 }; speed.in = 9; stage.dataset.step = n; stage.dataset.view = ''; tools.innerHTML = ''; set(VIEW[n]);
   helpB.hidden = false; helpB.textContent = 'Do this move for me'; nextB.hidden = true;
   if (n === 1) { on.lo = on.up = false; click.lo = click.up = 0; set({ loOff: 21, upOff: 21, loSl: 7, upSl: 6 }); pop(); }
   else { on.lo = on.up = true; set({ loSl: click.lo * CLICK, upSl: click.up * CLICK }); }
@@ -414,9 +437,9 @@ let cardOn = false; const card = new THREE.Group(); card.visible = false; scene.
   const flat = (x, z, a, b, col) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(a, b).rotateX(-Math.PI / 2), new THREE.MeshPhysicalMaterial({ color: col, roughness: .4 })); m.position.set(x, .4, z); card.add(m); };
   flat(7, 25, 9.5, 12, 0xd9b45a); for (let i = 0; i < 4; i++) flat(-8, 28 - i * 18, 4, 14, 0x8fa2e6); }
 const PAIR = { side: { az: 0, el: 34, R: 70, cx: 0, cy: 0, cz: -4.4, fov: 18 }, edge: { az: 0, el: 0, R: 19, cx: 1, cy: .1, cz: -4.4, fov: 6 } };
-function lookAt(v) { stage.dataset.view = v; orbit = { az: 0, el: 0 }; idle = 0; set({ card: 1, ...PAIR[v] }); for (const b of tools.querySelectorAll('[data-v]')) b.setAttribute('aria-pressed', b.dataset.v === v); }
+function lookAt(v) { stage.dataset.view = v; orbit = { az: 0, el: 0, z: 1, x: 0, y: 0 }; idle = 0; set({ card: 1, ...PAIR[v] }); for (const b of tools.querySelectorAll('[data-v]')) b.setAttribute('aria-pressed', b.dataset.v === v); }
 function compare(on) {
-  cardOn = on; idle = 0; orbit = { az: 0, el: 0 }; for (const b of tools.querySelectorAll('[data-c]')) { b.textContent = on ? 'Hide the credit card' : 'Compare with credit card'; }
+  cardOn = on; idle = 0; orbit = { az: 0, el: 0, z: 1, x: 0, y: 0 }; for (const b of tools.querySelectorAll('[data-c]')) { b.textContent = on ? 'Hide the credit card' : 'Compare with credit card'; }
   $('views').hidden = !on; requestAnimationFrame(layout); if (on) lookAt('side'); else stage.dataset.view = ''; if (!on) set({ card: 0, fov: 26, ...VIEW[6] }); if (on) { setTimeout(tick, 350); if (!done) finish(); }
 }
 
@@ -458,7 +481,7 @@ function frame(ms) {
   if (loops.snore && ac) { const s5 = step === 5 && seen && !document.hidden, n = ac.currentTime; loops.snore.gain.setTargetAtTime(s5 ? .9 * clamp(1 - air.open * 1.6, 0, 1) : 0, n, .12); loops.breath?.gain.setTargetAtTime(s5 ? .75 * clamp((air.open - .5) / .5, 0, 1) : 0, n, .2); }
   if (!seen || document.hidden) return; idle += dt;
   for (const k in cur) { const s = speed[k] || (k.endsWith('Off') ? 13 : k.endsWith('Sl') ? 24 : k === 'fold' || k === 'jaw' ? 9 : 5.5); cur[k] += (to[k] - cur[k]) * (calm ? 1 : 1 - Math.exp(-s * dt)); }
-  if ((step === 0 || step === 7) && !drag && !calm && idle > (step ? 2 : 0)) orbit.az += dt * 9;
+  if ((step === 0 || step === 7) && !drag && !calm && !pinch && idle > (step || orbit.used ? 2 : 0)) orbit.az += dt * 9;
   if (step === 5) airStep(dt); airFlow(t, dt); pose();
   scene.updateMatrixWorld(); camera(); labels(ms); ghost(t); renderer.render(scene, cam);
 }
