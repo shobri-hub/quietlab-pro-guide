@@ -243,8 +243,9 @@ cv.addEventListener('pointermove', e => {
   if (e.pointerId !== drag.id) return; const { x, y } = at(e), dx = x - drag.x, dy = y - drag.y, k = drag.k; drag.x = x; drag.y = y; idle = 0;
   if (!k) { turn(dx, dy); return; }
   if (k === 'lo' || k === 'up') moveTray(k, dx, dy);
-  else if (k === 'fold') { const f = a => { const b = a * Math.PI / 180, r = HINGE / b, p = drag.base; return rig.localToWorld(new THREE.Vector3(p.x, r * (1 - Math.cos(b)) + p.y * Math.cos(b) - p.z * Math.sin(b), -r * Math.sin(b) + p.y * Math.sin(b) + p.z * Math.cos(b))); };
-    to.fold = clamp(to.fold + clamp(solve1(f, cur.fold, 1, dx, dy), -14, 14), 60, 180); cur.fold = to.fold; if (done) { if (shut !== to.fold > 171) hinge(to.fold > 171); } else if (to.fold > 171) { endDrag(); foldDone(); } }
+  else if (k === 'fold') { const f = a => { const b = Math.max(.3, a) * Math.PI / 180, r = HINGE / b, p = drag.base; return rig.localToWorld(new THREE.Vector3(p.x, r * (1 - Math.cos(b)) + p.y * Math.cos(b) - p.z * Math.sin(b), -r * Math.sin(b) + p.y * Math.sin(b) + p.z * Math.cos(b))); };
+    const arc = solve1(f, cur.fold, 1, dx, dy), line = solve1(f, 0, 180, dx, dy);   // along its curve, or straight across to the other tray
+    to.fold = clamp(to.fold + clamp(cur.fold < 90 && Math.abs(line) > Math.abs(arc) ? line : arc, -14, 14), 0, 180); cur.fold = to.fold; roomy(); if (done) { if (shut !== to.fold > 171) hinge(to.fold > 171); } else if (to.fold > 171) { endDrag(); foldDone(); } }
   else if (k === 'in') { const f = u => new THREE.Vector3(0, -14, 70 * (1 - u / .74) + 30); to.in = clamp(to.in + solve1(f, .3, .05, dx, dy), 0, 1); cur.in = to.in; if (to.in > .6) { endDrag(); inDone(); } }
   else if (k === 'jaw') { to.jaw = clamp(to.jaw + dy * .14, 0, 26); cur.jaw = to.jaw; if (to.jaw < 7) { endDrag(); biteDone(); } }
 });
@@ -269,7 +270,7 @@ cv.addEventListener('pointerup', e => {
   if (lift(e)) return; const d = drag; if (!d || e.pointerId !== d.id) return; endDrag(); if (Math.hypot(d.x - d.x0, d.y - d.y0) < 6) { if (d.k) tap(d.k); return; } release(d);
 });
 function release(d) {
-  if (d.k === 'fold' && to.fold > 150) { if (!done) foldDone(); else if (d.shut && to.fold < 174) { set({ fold: OPEN }); if (shut) hinge(false); } else { set({ fold: 180 }); if (!shut) hinge(true); } } /* a small pull is enough to open it */ if (d.k === 'in' && to.in > .38) inDone(); if (d.k === 'jaw' && to.jaw < 16) biteDone();
+  if (d.k === 'fold' && to.fold > 150) { if (!done) foldDone(); else if (d.shut && to.fold < 174) { set({ fold: 0 }); if (shut) hinge(false); } else { set({ fold: 180 }); if (!shut) hinge(true); } roomy(); } /* a small pull is enough to open it */ if (d.k === 'in' && to.in > .38) inDone(); if (d.k === 'jaw' && to.jaw < 16) biteDone();
   if (d.k === 'lo' || d.k === 'up') { if (on[d.k]) set({ [d.k + 'Off']: 0 }); else if (cur[d.k + 'Off'] < 11) seat(d.k, near(d.k)); }
 }
 cv.addEventListener('pointercancel', e => { if (lift(e)) return; const d = drag; endDrag(); if (d && (d.k === 'lo' || d.k === 'up') && on[d.k]) set({ [d.k + 'Off']: 0 }); });
@@ -285,8 +286,9 @@ async function move(k, n) {                          // the same move by button:
 }
 let shut = false;                                     // after the fold step is done the piece still opens and closes, by hand or by button
 function hinge(closed) { shut = closed; if (closed) snap(); else pop(); const b = $('hinge'); if (b) b.textContent = closed ? 'Open it again' : 'Close it'; }
-function foldDone() { set({ fold: 180 }); shut = true; setTimeout(snap, 160); finish(); if (!$('hinge')) tools.innerHTML = '<div class="row"><button class="key" type="button" id="hinge">Open it again</button></div>'; }
-function swing() { if (!done) return foldDone(); set({ fold: shut ? OPEN : 180 }); if (shut) hinge(false); else { shut = true; setTimeout(() => step === 3 && shut && hinge(true), 160); } }
+const roomy = () => { if (step !== 3) return; const k = 1 - clamp(to.fold / OPEN, 0, 1); set({ R: mix(47, 58, k), el: mix(14, 24, k), cy: mix(11, -2, k), cz: mix(12, 0, k) }); };   // flat open it is twice as long: the camera steps back
+function foldDone() { set({ fold: 180 }); roomy(); shut = true; setTimeout(snap, 160); finish(); if (!$('hinge')) tools.innerHTML = '<div class="row"><button class="key" type="button" id="hinge">Open it again</button></div>'; }
+function swing() { if (!done) return foldDone(); set({ fold: shut ? 0 : 180 }); roomy(); if (shut) hinge(false); else { shut = true; setTimeout(() => step === 3 && shut && hinge(true), 160); } }
 async function inDone() { if (busy) return; busy = true; speed.in = 6; set({ in: 1 }); await wait(620); snap(); busy = false; if (step !== 4) return; sub = 1; set({ R: 50, cz: 16, cy: -6 }); say(...TXT.bite); refresh(); }
 function biteDone() { set({ jaw: 0, jawZ: rel() * CLICK, R: 40, cz: 14, cy: 2 }); setTimeout(snap, 220); finish(); }
 
